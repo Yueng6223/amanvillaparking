@@ -1,0 +1,151 @@
+﻿import { PaymentSection } from "@/app/admin/payments/payment-section";
+import type { PaymentSummary } from "@/lib/payments/model";
+import { malaysiaDate } from "@/lib/parking/calendar";
+import { resourceIssues } from "@/lib/resources/model";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Badge, Card, PageHeader } from "@/components/ui";
+import { requirePageRole } from "@/lib/auth/authorize";
+import { isUuid } from "@/lib/admin-bookings/input";
+import { basePath, displayDate, displayStatus, parkingLabels, staffingLabels, statusLabels, type BookingDetail } from "@/lib/admin-bookings/model";
+import { BookingEditor, BookingOperations } from "../editor";
+
+
+const entityNames: Record<string, string> = { bookings: "Booking", booking_vehicles: "Parking vehicle", shuttle_jobs: "Shuttle job", shuttle_assignments: "Shuttle assignment", payments: "Payment" };
+
+function activity(entry: BookingDetail["history"][number]) {
+  const previous = entry.old_data;
+  const next = entry.new_data;
+  if (entry.table_name === "shuttle_issues") return "Driver reported " + (next?.kind === "delay" ? "a delay" : "a problem");
+  if (entry.table_name === "shuttle_assignments" && entry.action === "update" && previous && next?.driver_progress !== previous.driver_progress) return "Driver progress updated";
+  if (entry.table_name === "shuttle_jobs" && next?.capacity_override_reason) return "Capacity override recorded";
+  if (entry.table_name === "payments") {
+    if (next?.decision === "rejected") return "Rejection reason recorded";
+    if (entry.action === "insert" && next?.kind === "reversal") return "Reversal recorded";
+    if (entry.action === "update" && next?.verification_status !== previous?.verification_status) {
+      return next?.verification_status === "verified" ? "Verified" : "Rejected";
+    }
+  }
+  if (entry.action === "insert") return "Added";
+  if (entry.action === "delete") return "Removed";
+  if (entry.table_name === "bookings" && next?.total_amount_myr !== previous?.total_amount_myr) return "Booking total changed";
+  if (next?.rejected_at && !previous?.rejected_at) return "Rejected";
+  if (next?.checked_out_at && !previous?.checked_out_at) return "Checked out";
+  if (next?.checked_in_at && !previous?.checked_in_at) return "Checked in";
+  if (next?.status === "confirmed" && previous?.status !== "confirmed") return "Confirmed";
+  if (next?.status === "cancelled" && previous?.status !== "cancelled") return "Cancelled";
+  if (next?.released_at && !previous?.released_at) return "Released resource";
+  return "Updated";
+}
+
+function BookingOverview({ detail }: { detail: BookingDetail }) {
+  const { booking, vehicles, staffing } = detail;
+  return (
+    <Card className="space-y-4 p-4 sm:p-5">
+      <h2 className="font-semibold">Booking overview</h2>
+      <dl className="grid gap-4 text-sm sm:grid-cols-2 xl:grid-cols-3">
+        <div><dt className="font-medium">Customer</dt><dd>{booking.customer_name ?? "—"} · {booking.customer_phone ?? "—"}</dd><dd>{booking.customer_email}</dd></div>
+        <div><dt className="font-medium">Parking</dt><dd>{booking.parking_type ? parkingLabels[booking.parking_type] : "—"}</dd><dd>{displayDate(booking.parking_start_at)} to {displayDate(booking.parking_end_at)}</dd></div>
+        <div><dt className="font-medium">Vehicles</dt>{vehicles.length ? vehicles.map(vehicle => <dd key={vehicle.id}>{vehicle.registration_number}{vehicle.model && " · " + vehicle.model}{vehicle.parking_space_code && " · Bay " + vehicle.parking_space_code}</dd>) : <dd>—</dd>}</div>
+        <div><dt className="font-medium">Submitted</dt><dd>{displayDate(booking.created_at)}</dd></div>
+        <div><dt className="font-medium">Actual check-in and check-out</dt><dd>{displayDate(booking.checked_in_at)} / {displayDate(booking.checked_out_at)}</dd></div>
+        {booking.cancellation_reason && <div><dt className="font-medium">Closure reason</dt><dd>{booking.cancellation_reason}</dd></div>}
+      </dl>
+      <div className="flex flex-wrap gap-2">
+        <Badge tone="teal">{statusLabels[displayStatus(booking)]}</Badge>
+        <Badge tone={staffing === "partial" || staffing === "unassigned" ? "amber" : "slate"}>{staffingLabels[staffing]}</Badge>
+      </div>
+      {(staffing === "partial" || staffing === "unassigned") && (
+        <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">Shuttle staffing needs review. Check drivers, vehicle capacity, and any flagged schedule changes.</p>
+      )}
+    </Card>
+  );
+}
+
+function ShuttleOverview({ detail }: { detail: BookingDetail }) {
+  return (
+    <Card className="space-y-4 p-4 sm:p-5">
+      <h2 className="font-semibold">Shuttle jobs and assignments</h2>
+      {detail.jobs.length === 0 && <p className="text-sm text-slate-600">No shuttle jobs.</p>}
+      {detail.jobs.map(job => (
+        <section key={job.id} className="space-y-2 rounded-lg border border-slate-200 p-3 text-sm">
+          <h3 className="font-semibold">{job.job_type === "departure" ? "Departure" : "Return"} · {job.status.replaceAll("_", " ")}</h3>
+          <p>{job.pickup_location} to {job.destination}</p>
+          <p>Requested pickup {displayDate(job.requested_pickup_at)}</p>
+          <p>Scheduled pickup {displayDate(job.scheduled_pickup_at)} · End {displayDate(job.expected_end_at)}</p>
+          <p>{job.requested_passengers ?? detail.booking.passenger_count} passengers · {job.requested_large_suitcases ?? detail.booking.large_suitcase_count} large suitcases</p>
+          {job.flight_number && <p>Flight {job.flight_number}</p>}
+          {job.notes && <p className="whitespace-pre-wrap break-words">{job.notes}</p>}
+          {job.assignment_conflict && <p role="alert" className="rounded bg-amber-50 p-2 text-amber-950">{job.assignment_conflict}</p>}
+          {job.assignments.length ? <ul className="space-y-1 border-t border-slate-200 pt-2">
+            {job.assignments.map(assignment => (
+              <li key={assignment.id}>
+                Driver {assignment.driver_name ?? "—"} · Vehicle {assignment.vehicle_plate ?? "—"}
+                {assignment.driver_issue && <p className="font-medium text-amber-900">Driver needs reassignment · {resourceIssues[assignment.driver_issue]}</p>}
+                {assignment.vehicle_issue && <p className="font-medium text-amber-900">Vehicle needs reassignment · {resourceIssues[assignment.vehicle_issue]}</p>}
+                {assignment.released_at && <span className="text-slate-500"> · Pickup {displayDate(assignment.scheduled_pickup_at)} · Released {displayDate(assignment.released_at)}</span>}
+              </li>
+            ))}
+          </ul> : <p className="text-slate-600">No linked resources.</p>}
+        </section>
+      ))}
+    </Card>
+  );
+}
+
+function AuditHistory({ detail }: { detail: BookingDetail }) {
+  return (
+    <Card className="space-y-3 p-4 sm:p-5">
+      <h2 className="font-semibold">Activity history</h2>
+      {detail.history.length === 0 && <p className="text-sm text-slate-600">No recorded activity.</p>}
+      {detail.history.length === 100 && <p className="text-sm text-slate-500">Showing the latest 100 events.</p>}
+      <ul className="divide-y divide-slate-100">
+        {detail.history.map(entry => (
+          <li key={entry.id} className="py-2 text-sm">
+            <details>
+              <summary className="cursor-pointer">
+                {activity(entry)} · {entityNames[entry.table_name] ?? entry.table_name} · {entry.actor ?? "System / public booking"} · {displayDate(entry.created_at)}
+              </summary>
+              <pre className="mt-2 max-h-64 overflow-auto rounded bg-slate-50 p-2 text-xs">{JSON.stringify({ before: entry.old_data, after: entry.new_data }, null, 2)}</pre>
+            </details>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+export default async function BookingDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const client = await requirePageRole("admin");
+  const { id } = await params;
+  const back = <Link href={basePath} className="mb-4 inline-block text-sm font-medium text-teal-800 underline">Back to bookings</Link>;
+  if (id === "new") return <>{back}<PageHeader title="New booking" description="Record a pending request. Enter dates and times in Malaysia time." /><BookingEditor /></>;
+  if (!isUuid(id)) notFound();
+
+  const [{ data, error }, payment] = await Promise.all([
+    client.rpc("admin_booking_detail", { p_id: id }),
+    client.rpc("admin_booking_payments", { p_booking: id }),
+  ]);
+  if (error) return <>{back}<p role="alert">This booking could not be loaded. Refresh to try again.</p></>;
+  if (!data) notFound();
+  const detail = data as BookingDetail;
+  const { booking } = detail;
+  const editable = ["draft", "pending_confirmation", "confirmed"].includes(booking.status);
+  return (
+    <>
+      {back}
+      <PageHeader title={booking.reference ?? "Booking details"} description="Dates and times are shown in Malaysia time." />
+      <div className="space-y-4">
+        <BookingOverview detail={detail} />
+        <BookingOperations detail={{ booking, staffing: detail.staffing }} key={"actions-" + booking.updated_at} />
+        <ShuttleOverview detail={detail} />
+        <PaymentSection booking={id} summary={payment.error ? null : payment.data as PaymentSummary | null} today={malaysiaDate(new Date())} />
+        {editable && <details className="rounded-xl border border-slate-200 bg-white p-4" key={"editor-" + booking.updated_at}>
+          <summary className="cursor-pointer font-semibold">Edit booking details</summary>
+          <div className="mt-4"><BookingEditor detail={{ booking, vehicles: detail.vehicles, jobs: detail.jobs }} /></div>
+        </details>}
+        <AuditHistory detail={detail} />
+      </div>
+    </>
+  );
+}

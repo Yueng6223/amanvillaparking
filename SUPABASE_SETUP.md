@@ -1,0 +1,219 @@
+# Supabase database setup
+
+This guide covers the database migrations and staff authentication.
+
+## 1. Create the project
+
+1. In Supabase, create a project and select the nearest region.
+2. Open **Project Settings > Database** and confirm a PostgreSQL database is available.
+3. Open **SQL Editor**.
+
+## 2. Apply migrations
+
+Run the SQL files in filename order:
+
+1. `supabase/migrations/202611220001_create_core_schema.sql`
+2. `supabase/migrations/202611220002_atomic_operations_and_rls.sql`
+3. `supabase/migrations/202611220003_assignment_and_capacity_hardening.sql`
+4. `supabase/migrations/202611220004_staff_auth.sql`
+5. `supabase/migrations/202611220005_public_booking.sql`
+6. `supabase/migrations/202611220006_admin_bookings.sql`
+7. `supabase/migrations/202611220007_parking_availability.sql`
+8. `supabase/migrations/202611220008_payment_management.sql`
+9. `supabase/migrations/202611220009_shuttle_resources.sql`
+10. `supabase/migrations/202611220010_shuttle_dispatch.sql`
+11. `supabase/migrations/202611220011_operations_dashboard.sql`
+12. `supabase/migrations/202611220012_driver_portal.sql`
+13. `supabase/migrations/202611220013_driver_portal_access.sql`
+
+You can run each file in the Supabase SQL Editor. Confirm there are no red errors. Do not mark it complete until every statement reports success.
+
+## 3. Supabase CLI alternative
+
+The repository includes the Supabase CLI. Check the linked project and pending migrations before pushing:
+
+```powershell
+npx supabase login
+npx supabase link --project-ref <project-ref>
+npx supabase db push --dry-run
+npx supabase db push
+```
+
+Never add `SUPABASE_SERVICE_ROLE_KEY` to browser code or `NEXT_PUBLIC_*` variables.
+
+## 4. Development seed users
+
+The seed requires exactly these five existing Auth users:
+
+- `chingyueng.chong@gmail.com` — admin
+- `nur@amanvilla.example` — customer
+- `ahmad@amanvilla.example` — driver
+- `daniel@amanvilla.example` — customer
+- `nurul@amanvilla.example` — driver
+
+Do not use the seed to create users or change passwords. The seed looks up every profile UUID through `auth.users.email` and raises an explicit error if an email is missing or duplicated.
+
+To run it safely:
+
+1. Confirm the database is a development or disposable database.
+2. Open **Supabase Dashboard > SQL Editor**.
+3. Open `supabase/seed.sql` locally and copy its complete contents into a new SQL Editor query.
+4. Run the query once. It may be rerun in development; no Auth records are created or modified.
+5. Verify roles and dependencies with:
+
+```sql
+select u.email, p.role, p.full_name
+from auth.users u
+join public.user_profiles p on p.id = u.id
+where u.email in (
+  'chingyueng.chong@gmail.com',
+  'nur@amanvilla.example',
+  'ahmad@amanvilla.example',
+  'daniel@amanvilla.example',
+  'nurul@amanvilla.example'
+)
+order by u.email;
+
+select b.reference, b.status, customer.email
+from public.bookings b
+join public.user_profiles customer on customer.id = b.customer_profile_id;
+```
+
+## 5. Verify the migration
+
+Use the Supabase Table Editor or SQL Editor to verify:
+
+- 100 covered and 100 uncovered capacity rows/rules exist effective 2020-01-01
+- All 12 application tables exist
+- RLS is enabled
+- Anonymous users cannot select from private tables
+- PostgreSQL enums and indexes exist
+
+Recommended verification queries:
+
+```sql
+select parking_type, capacity, effective_from, effective_to
+from public.parking_capacity_rules
+order by parking_type, effective_from;
+
+select tablename, rowsecurity
+from pg_tables
+where schemaname = 'public'
+order by tablename;
+
+select id, reference, status, parking_type
+from public.bookings;
+```
+
+## 6. Test atomic operations
+
+- Confirm through the admin booking detail page or `public.admin_booking_transition` as an authenticated admin.
+- Confirm bookings across overlapping intervals and verify the capacity count is not exceeded.
+- Attempt concurrent confirmations and verify one or both transactions fail with a clear capacity error rather than overbooking.
+- Create overlapping shuttle assignments and verify the exclusion constraints reject them.
+- Test a job crossing midnight and a driver unavailability interval spanning midnight.
+
+## 7. Configure staff authentication
+
+Use `.env.example` for the variable names. Store development values in `.env.local` and deployment values in your hosting provider's environment settings.
+
+- Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from your project. An existing `NEXT_PUBLIC_SUPABASE_ANON_KEY` also works.
+- Set `APP_ORIGIN` to the deployment's HTTPS origin, or `http://localhost:3000` for local development.
+- Set `SUPABASE_SECRET_KEY` only in the server environment. It is used by the Auth admin API to send driver invitations. Profile, roster, and trip queries use the signed-in session and database permissions.
+
+In **Authentication > Configuration**, turn off **Allow new users to sign up**. Keep the email provider enabled. Public visitors can still open `/book` without an account. Staff roles come from `public.user_profiles`.
+
+Set the Auth **Site URL** to the app origin and add the exact `/auth/invite` URL to the Auth redirect allow list. In **Authentication > Email Templates > Invite user**, use this link with your deployment origin. Configure custom SMTP for production and turn off Auth email link tracking.
+
+```html
+<a href="https://your-amanvilla-domain.example/auth/invite?token_hash={{ .TokenHash }}">Accept your AmanVilla invitation</a>
+```
+
+The link opens a confirmation form before consuming the invitation. Keep invitation URLs private and redact query strings for `/auth/invite` in request logs and analytics.
+
+## 8. Bootstrap the first admin
+
+1. Apply the migrations and complete the Auth settings above.
+2. As the Supabase project owner, go to **Authentication > Users** and invite your own verified staff mailbox. Copy the user's UUID from the Dashboard. If you already have a verified Auth account for that mailbox, use its UUID and existing password.
+3. In the Dashboard SQL Editor, replace the example UUID and display name below. Check that the UUID belongs to your mailbox before running the statement. It returns one row on successful bootstrap. If an admin profile already exists, manage access through that admin or the project owner.
+
+```sql
+insert into public.user_profiles (id, email, full_name, role, is_active)
+select u.id, lower(btrim(u.email)), 'AmanVilla Administrator', 'admin', true
+from auth.users u
+where u.id = '00000000-0000-0000-0000-000000000000'::uuid
+  and u.email is not null
+  and (u.email_confirmed_at is not null or u.invited_at is not null)
+  and not exists (select 1 from public.user_profiles where role = 'admin')
+returning id, role, is_active;
+```
+
+4. Open the invitation from your mailbox, accept it, and set your password. For an existing account with a password, sign in at `/login`. Confirm that you arrive at `/admin`. Bootstrap uses Dashboard access and requires no API key or password in SQL.
+
+## 9. Invite drivers and verify access
+
+Open **Admin > Drivers**, add the driver's name and licence number, then open the driver record and send an invitation to their staff email. The driver accepts the email invitation, sets a password, and lands at `/driver`. The driver sees assigned trips, the pickup and destination, and the rider's name and phone. Deactivation removes trip access and flags upcoming assignments for reassignment.
+
+If an invitation was sent but linking failed, verify the recipient and Auth user ID in **Authentication > Users**. As project owner, link that user to the existing active driver in one transaction. Use the project's password recovery process if setup has expired.
+
+```sql
+begin;
+with linked_profile as (
+  insert into public.user_profiles (id, email, full_name, phone, role)
+  select u.id, lower(btrim(u.email)), d.full_name, d.phone, 'driver'
+  from auth.users u cross join public.drivers d
+  where u.id = '00000000-0000-0000-0000-000000000001'::uuid
+    and u.invited_at is not null
+    and d.id = '00000000-0000-0000-0000-000000000002'::uuid
+    and d.profile_id is null and d.is_active
+  returning id
+)
+update public.drivers set profile_id = linked_profile.id
+from linked_profile
+where drivers.id = '00000000-0000-0000-0000-000000000002'::uuid;
+commit;
+```
+
+Run `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, and `npm run test:routes`. The database tests apply the migrations to embedded PostgreSQL. The route tests run the production build against a local mock Auth and Data API. For deployment verification, test an invitation in staging and check assignment isolation using two distinct driver accounts.
+
+## 10. Enable public booking
+
+Apply migration `202611220005_public_booking.sql` and set `SUPABASE_SECRET_KEY` in the app's server environment. This key lets the booking server actions call the restricted availability and submission functions. Public visitors need no Auth account. In the database, the existing `pending_confirmation` status is shown to customers as **Pending Review**.
+
+On Vercel, the app uses `x-vercel-forwarded-for`. On other hosts, set `BOOKING_CLIENT_IP_HEADER` to a header your trusted ingress overwrites with the connecting IP and prevents visitors from supplying directly. Requests without a usable IP share a fallback limit. The database also limits submissions by a keyed hash of the normalized phone number.
+
+The form displays bilingual booking terms and a short privacy notice, recorded as `booking-v1` on acceptance. Review that copy against AmanVilla's published terms and privacy practices before launch. Verify a submission in staging, including the receipt and the absence of any assigned bay or payment record.
+
+## 11. Enable admin booking management
+
+Apply migration `202611220006_admin_bookings.sql`, then sign in as an admin and open `/admin/bookings`. Manual bookings start in Pending Review. Confirming reserves parking, checking in keeps that reservation, and cancellation or checkout releases it. Review any shuttle warning in the confirmation dialog. If a requested schedule change conflicts with a linked assignment, the prior schedule stays in place and the booking displays a warning. The detail page displays existing payments and the latest 100 recorded changes.
+
+## 12. Enable parking availability management
+
+Apply migration `202611220007_parking_availability.sql`, then open `/admin/parking` as an admin. Fresh databases start at 100 covered and 100 uncovered spaces. Existing rules keep their values. Changes scheduled for a future date start at midnight Malaysia time. Changes dated today take effect immediately, and past dates are protected. Capacity changes and booking confirmations share a database lock for each parking type.
+
+Run `npm run test:concurrency` for the independent-session test. It starts an embedded PostgreSQL server on localhost with a temporary database. On Unix, run it under a non-root account.
+
+## 13. Enable payment management
+
+Apply `202611220008_payment_management.sql`. In the booking detail page, set the total, record payments, deposits, or refunds, and verify each entry. The dashboard balance uses verified net funds and the total set on each booking. For existing records, the migration derives the MYT payment date from their original creation time. Existing bookings start with an unset total.
+
+Use a reversal to correct a verified entry and a refund to record money returned to a customer. Both preserve the original ledger. The booking lifecycle continues through the separate booking controls.
+
+## 14. Enable driver and fleet management
+
+Apply `202611220009_shuttle_resources.sql`. Manage roster profiles and driver login invitations from `/admin/drivers`. Manage capacities, maintenance, and vehicle schedules from `/admin/vehicles`. Passenger seats exclude the driver. Working rules use Malaysia time and can span midnight. Leave and maintenance flags are read from the full assignment interval and clear when availability is restored. Deactivation preserves linked assignments and displays which upcoming trips need reassignment.
+
+For dispatch integration, use `readDispatchResources` with a complete start and end interval and an optional job ID to exclude its existing assignments from conflict checks. `DriverSelector` and `VehicleSelector` consume the returned options. The database rechecks availability when a resource is assigned.
+
+## 15. Enable shuttle dispatch
+
+Apply `202611220010_shuttle_dispatch.sql` and open `/admin/dispatch`. Departure and return jobs originate from booking details. Enter the scheduled pickup and expected end, check availability, and select one driver for each vehicle before saving. Existing unpaired assignments display as partially staffed until corrected. Capacity overrides require a written reason in the booking's audit history. A scheduling conflict always blocks the save.
+
+## 16. Enable the operations dashboard
+
+Apply `202611220011_operations_dashboard.sql`, then open `/admin` as an admin. Live parking and today’s movements use Malaysia time. Pending booking and payment counts are whole-system queues, while shuttle counts use the selected date range. The planner shows a Monday–Sunday week and applies the chosen driver time window to each day. Its 14-day demand view marks configured parking types at 85% projected demand or higher, including pending requests.
+
+## 17. Enable the driver portal
+
+Apply migrations `202611220012_driver_portal.sql` and `202611220013_driver_portal_access.sql`, assign a driver and vehicle pair in Dispatch, then sign in as the linked driver to open `/driver`. Schedules refresh every 30 seconds while visible, on focus, and on demand. Dispatch shows driver problem and delay reports on each job. Drivers update their own assignment, and a shared job completes after every active pair completes. Started trips remain visible and updateable if they run past midnight and their scheduled end. Legacy incomplete pairs need a dispatcher to complete their driver and vehicle assignment before progress can be recorded.

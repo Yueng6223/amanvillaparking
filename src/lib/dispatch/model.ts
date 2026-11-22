@@ -1,0 +1,37 @@
+import type { DispatchResources, ResourceIssue } from "@/lib/resources/model";
+
+export const dispatchFilters = {
+  assigned: "Assigned", unassigned: "Unassigned", partial: "Partially Staffed",
+  full: "Fully Staffed", conflicts: "Conflicts",
+} as const;
+
+export type DispatchPair = {
+  id: string; driver_id: string | null; driver_name: string | null; vehicle_id: string | null;
+  vehicle_name: string | null; plate: string | null; seats: number | null; luggage: number | null;
+  driver_issue: ResourceIssue | null; vehicle_issue: ResourceIssue | null;
+};
+
+export type DispatchJob = {
+  id: string; version: string; kind: "departure" | "return"; status: string;
+  booking_id: string; reference: string | null; customer: string | null;
+  pickup_location: string; destination: string; requested_pickup_at: string | null;
+  scheduled_pickup_at: string | null; expected_end_at: string | null; flight: string | null; notes: string | null;
+  passengers: number; suitcases: number; seats: number; luggage: number; pair_count: number; assignment_count: number;
+  fully_staffed: boolean; conflicts: boolean; assignment_conflict: string | null; editable: boolean; pairs: DispatchPair[];
+  issues?: { id: string; kind: "delay" | "problem"; description: string; created_at: string; driver: string | null }[];
+};
+
+export type VehicleChoice = { id: string; name: string; seats: number; luggage: number };
+export type Recommendation = {
+  choices: VehicleChoice[];
+  availableDrivers: number;
+  availableVehicles: number;
+  reasons: string[];
+};
+
+export type Availability = {
+  resources: DispatchResources;
+  recommendation: Recommendation;
+  passengers: number;
+  suitcases: number;
+};

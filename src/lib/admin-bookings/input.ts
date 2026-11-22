@@ -1,0 +1,116 @@
+import { operationLabels, parkingLabels, paymentLabels, sortLabels, staffingLabels, statusLabels, type Direction } from "./model";
+
+export function isUuid(value: string) {
+  return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+}
+
+type Query = Record<string, string | string[] | undefined>;
+function value(query: Query, key: string) {
+  return typeof query[key] === "string" ? query[key] : "";
+}
+
+function day(input: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input) || input.startsWith("0000")) return null;
+  const date = new Date(input + "T00:00:00Z");
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== input ? null : input;
+}
+
+function option<T extends Record<string, string>>(input: string, choices: T) {
+  return Object.hasOwn(choices, input) ? input as string & keyof T : null;
+}
+
+export function listFilters(query: Query) {
+  const rawPage = value(query, "page");
+  return {
+    p_query: value(query, "q").trim().slice(0, 100) || null,
+    p_from: day(value(query, "from")), p_to: day(value(query, "to")),
+    p_status: option(value(query, "status"), statusLabels),
+    p_parking: option(value(query, "parking"), parkingLabels),
+    p_payment: option(value(query, "payment"), paymentLabels),
+    p_assignment: option(value(query, "assignment"), staffingLabels),
+    p_sort: option(value(query, "sort"), sortLabels) ?? "submitted",
+    p_page: /^\d{1,7}$/.test(rawPage) ? Math.max(1, Math.min(1000000, Number(rawPage))) : 1,
+  };
+}
+
+export function formText(form: FormData, key: string) {
+  const input = form.get(key);
+  return typeof input === "string" ? input.trim() : "";
+}
+
+function time(input: string) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(input) || !day(input.slice(0, 10))) return null;
+  const normalized = input.length === 16 ? input + ":00" : input;
+  const date = new Date(normalized + "+08:00");
+  if (!Number.isFinite(date.getTime())) return null;
+  return new Date(date.getTime() + 8 * 3600000).toISOString().slice(0, 19) === normalized ? date.toISOString() : null;
+}
+
+function readJob(form: FormData, direction: Direction) {
+  const get = (key: string) => formText(form, direction + "." + key);
+  const version = get("version") || null;
+  if (get("enabled") !== "on") return { enabled: false, version } as const;
+  const requestedRaw = get("requested");
+  const scheduledRaw = get("scheduled");
+  const endRaw = get("expectedEnd");
+  const requested = time(requestedRaw);
+  const scheduled = time(scheduledRaw);
+  const expectedEnd = time(endRaw);
+  const origin = get("origin");
+  const destination = get("destination");
+  const passengerInput = get("passengers");
+  const suitcasesInput = get("suitcases");
+  const passengers = Number(passengerInput);
+  const suitcases = Number(suitcasesInput);
+  const flight = get("flight");
+  const notes = get("notes");
+  if ((requestedRaw && !requested) || (scheduledRaw && !scheduled) || (endRaw && !expectedEnd)
+    || (!!scheduled !== !!expectedEnd) || (scheduled && expectedEnd && scheduled >= expectedEnd)
+    || !origin || origin.length > 120 || !destination || destination.length > 120
+    || !/^\d{1,3}$/.test(passengerInput) || passengers < 1 || passengers > 100
+    || !/^\d{1,3}$/.test(suitcasesInput) || suitcases > 100
+    || flight.length > 20 || notes.length > 1000) {
+    return null;
+  }
+  return { enabled: true, version, requested, scheduled, expectedEnd, origin, destination, passengers, suitcases,
+    flight: flight || null, notes: notes || null } as const;
+}
+
+export function bookingInput(form: FormData) {
+  const type = option(formText(form, "type"), parkingLabels);
+  const start = time(formText(form, "start"));
+  const end = time(formText(form, "end"));
+  const name = formText(form, "name");
+  const phone = formText(form, "phone");
+  const email = formText(form, "email").toLowerCase();
+  if (!type || !start || !end || start >= end) return { error: "Enter a parking type and a check-out time after check-in." } as const;
+  if (name.length < 2 || name.length > 120 || !/^[+\d() .-]{6,30}$/.test(phone) || phone.replace(/\D/g, "").length < 6
+    || (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))) {
+    return { error: "Enter a valid customer name, phone, and optional email." } as const;
+  }
+  const plates = form.getAll("plate");
+  const models = form.getAll("model");
+  const ids = form.getAll("vehicleId");
+  const vehicles = plates.map((plate, index) => ({
+    id: typeof ids[index] === "string" && ids[index] ? ids[index] : null,
+    plate: typeof plate === "string" ? plate.toUpperCase().replace(/[\s-]/g, "") : "",
+    model: typeof models[index] === "string" ? models[index].trim() : "",
+  }));
+  if (vehicles.length < 1 || vehicles.length > 100 || models.length !== vehicles.length
+    || new Set(vehicles.map(vehicle => vehicle.plate)).size !== vehicles.length
+    || vehicles.some(vehicle => !/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{2,12}$/.test(vehicle.plate)
+      || vehicle.model.length > 80 || (vehicle.id !== null && !isUuid(vehicle.id)))) {
+    return { error: "Enter a different valid plate for each vehicle." } as const;
+  }
+  const departure = readJob(form, "departure");
+  const returning = readJob(form, "return");
+  if (!departure || !returning) return { error: "Check the shuttle locations, times, and passenger and luggage counts." } as const;
+  return { data: { type, start, end, name, phone, email: email || null, vehicles, departure, return: returning } } as const;
+}
+
+export function transitionInput(form: FormData) {
+  const operation = option(formText(form, "operation"), operationLabels);
+  const reason = formText(form, "reason");
+  if (!operation || reason.length > 500 || ((operation === "cancel" || operation === "reject") && !reason)) return null;
+  return { operation, reason: reason || null, reviewed: formText(form, "reviewed") === "on" };
+}

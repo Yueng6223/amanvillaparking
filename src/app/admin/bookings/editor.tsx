@@ -1,0 +1,167 @@
+"use client";
+
+import { startTransition, useActionState, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Card } from "@/components/ui";
+import { localInputDate, operationLabels, type BookingDetail, type BookingJob, type Direction, type Operation } from "@/lib/admin-bookings/model";
+import { changeBooking, saveBooking } from "./actions";
+
+const input = "mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
+const primary = "rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60";
+const secondary = "rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold disabled:opacity-60";
+const dialogStyle = "fixed inset-0 m-auto max-h-[90vh] w-[min(92vw,28rem)] rounded-xl border border-slate-200 bg-white p-5 shadow-xl backdrop:bg-slate-950/40";
+type EditDetail = Pick<BookingDetail, "booking" | "vehicles" | "jobs">;
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return <label className="block text-sm font-medium">{label}{children}</label>;
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return <Card className="space-y-4 p-4 sm:p-5"><h2 className="font-semibold">{title}</h2>{children}</Card>;
+}
+
+function ShuttleEdit({ job, direction, detail }: { job?: BookingJob; direction: Direction; detail?: EditDetail }) {
+  const [enabled, setEnabled] = useState(!!job && job.status !== "cancelled");
+  const prefix = direction + ".";
+  const closed = job?.status === "in_transit" || job?.status === "completed";
+  return (
+    <Section title={direction === "departure" ? "Departure shuttle" : "Return shuttle"}>
+      <input type="hidden" name={prefix + "version"} value={job?.updated_at ?? ""} />
+      {closed ? <p className="text-sm text-slate-600">This shuttle is {job.status.replaceAll("_", " ")}. Its operational record is protected.</p> : (
+        <>
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input type="checkbox" name={prefix + "enabled"} checked={enabled} onChange={event => setEnabled(event.target.checked)} /> Shuttle required
+          </label>
+          {enabled && <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Pickup location"><input className={input} name={prefix + "origin"} defaultValue={job?.pickup_location ?? (direction === "departure" ? "AmanVilla Parking" : "")} required maxLength={120} /></Field>
+            <Field label="Destination"><input className={input} name={prefix + "destination"} defaultValue={job?.destination ?? (direction === "return" ? "AmanVilla Parking" : "")} required maxLength={120} /></Field>
+            <Field label="Requested pickup"><input className={input} name={prefix + "requested"} type="datetime-local" step={1} defaultValue={localInputDate(job?.requested_pickup_at)} /></Field>
+            <Field label="Scheduled pickup"><input className={input} name={prefix + "scheduled"} type="datetime-local" step={1} defaultValue={job?.status === "cancelled" ? "" : localInputDate(job?.scheduled_pickup_at)} /></Field>
+            <Field label="Scheduled end"><input className={input} name={prefix + "expectedEnd"} type="datetime-local" step={1} defaultValue={job?.status === "cancelled" ? "" : localInputDate(job?.expected_end_at)} /></Field>
+            <Field label="Passengers"><input className={input} name={prefix + "passengers"} type="number" min={1} max={100} defaultValue={job?.requested_passengers ?? detail?.booking.passenger_count ?? 1} required /></Field>
+            <Field label="Large suitcases"><input className={input} name={prefix + "suitcases"} type="number" min={0} max={100} defaultValue={job?.requested_large_suitcases ?? detail?.booking.large_suitcase_count ?? 0} required /></Field>
+            <Field label="Flight number"><input className={input} name={prefix + "flight"} maxLength={20} defaultValue={job?.flight_number ?? ""} /></Field>
+            <Field label="Notes"><textarea className={input} name={prefix + "notes"} maxLength={1000} defaultValue={job?.notes ?? ""} /></Field>
+          </div>}
+        </>
+      )}
+    </Section>
+  );
+}
+
+export function BookingEditor({ detail }: { detail?: EditDetail }) {
+  const booking = detail?.booking;
+  const [error, dispatch, pending] = useActionState(saveBooking.bind(null, booking?.id ?? null, booking?.updated_at ?? null), "");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const staged = useRef<FormData>(null);
+  const nextVehicle = useRef(0);
+  const [vehicles, setVehicles] = useState(() => detail?.vehicles.length
+    ? detail.vehicles.map(v => ({ key: v.id, id: v.id, plate: v.registration_number, model: v.model ?? "" }))
+    : [{ key: "initial", id: "", plate: "", model: "" }]);
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    if (booking) {
+      staged.current = data;
+      dialog.current?.showModal();
+    } else startTransition(() => dispatch(data));
+  }
+
+  return (
+    <>
+      <form method="post" onSubmit={save}>
+        <fieldset disabled={pending} className="space-y-4">
+          <Section title="Customer details">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Full name"><input name="name" required maxLength={120} defaultValue={booking?.customer_name ?? ""} className={input} /></Field>
+              <Field label="Phone"><input name="phone" type="tel" required maxLength={30} defaultValue={booking?.customer_phone ?? ""} className={input} /></Field>
+              <Field label="Email (optional)"><input name="email" type="email" maxLength={254} defaultValue={booking?.customer_email ?? ""} className={input} /></Field>
+            </div>
+          </Section>
+          <Section title="Parking and vehicles">
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Field label="Check-in"><input name="start" type="datetime-local" step={1} required defaultValue={localInputDate(booking?.parking_start_at)} className={input} /></Field>
+              <Field label="Check-out"><input name="end" type="datetime-local" step={1} required defaultValue={localInputDate(booking?.parking_end_at)} className={input} /></Field>
+              <Field label="Parking type"><select name="type" defaultValue={booking?.parking_type ?? "covered"} className={input}><option value="covered">Covered</option><option value="uncovered">Uncovered</option></select></Field>
+            </div>
+            {vehicles.map((vehicle, index) => (
+              <fieldset key={vehicle.key} className="rounded-lg border border-slate-200 p-3">
+                <input type="hidden" name="vehicleId" value={vehicle.id} />
+                <legend className="px-1 text-sm font-medium">Vehicle {index + 1}</legend>
+                <div className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]">
+                  <Field label="Plate"><input name="plate" defaultValue={vehicle.plate} required maxLength={20} className={input} /></Field>
+                  <Field label="Model"><input name="model" defaultValue={vehicle.model} maxLength={80} className={input} /></Field>
+                  <button type="button" className={secondary} disabled={vehicles.length <= 1} onClick={() => setVehicles(vehicles.filter(item => item.key !== vehicle.key))}>Remove</button>
+                </div>
+              </fieldset>
+            ))}
+            <button type="button" className={secondary} disabled={vehicles.length >= 100} onClick={() => {
+              setVehicles([...vehicles, { key: "new-" + nextVehicle.current++, id: "", plate: "", model: "" }]);
+            }}>Add vehicle</button>
+          </Section>
+          <ShuttleEdit direction="departure" job={detail?.jobs.find(job => job.job_type === "departure")} detail={detail} />
+          <ShuttleEdit direction="return" job={detail?.jobs.find(job => job.job_type === "return")} detail={detail} />
+          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+          <button className={primary}>{pending ? "Saving..." : booking ? "Save changes" : "Create pending booking"}</button>
+        </fieldset>
+      </form>
+      <dialog ref={dialog} className={dialogStyle} aria-labelledby="save-booking-title">
+        <h2 id="save-booking-title" className="font-semibold">Save booking changes?</h2>
+        <p className="mt-2 text-sm text-slate-600">{booking?.status === "confirmed"
+          ? "Parking capacity will be checked again. Shuttle schedule conflicts will be flagged on the booking."
+          : "Shuttle schedule conflicts will be flagged on the booking."}</p>
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" className={secondary} onClick={() => dialog.current?.close()}>Go back</button>
+          <button type="button" className={primary} onClick={() => {
+            const data = staged.current;
+            dialog.current?.close();
+            if (data) startTransition(() => dispatch(data));
+          }}>Save changes</button>
+        </div>
+      </dialog>
+    </>
+  );
+}
+
+export function BookingOperations({ detail }: { detail: Pick<BookingDetail, "booking" | "staffing"> }) {
+  const booking = detail.booking;
+  const [error, action, pending] = useActionState(changeBooking.bind(null, booking.id, booking.updated_at), "");
+  const [operation, setOperation] = useState<Operation>("confirm");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const canReview = booking.status === "draft" || booking.status === "pending_confirmation";
+  const operations: Operation[] = canReview ? ["confirm", "reject", "cancel"]
+    : booking.status === "confirmed" ? [booking.checked_in_at ? "check_out" : "check_in", "cancel"] : [];
+  const reviewRequired = operation === "confirm" && (detail.staffing === "partial" || detail.staffing === "unassigned");
+  const needsReason = operation === "reject" || operation === "cancel";
+  if (!operations.length) return null;
+  return (
+    <Section title="Booking actions">
+      <div className="flex flex-wrap gap-2">
+        {operations.map(item => <button key={item} type="button" className={secondary} onClick={() => {
+          setOperation(item);
+          dialog.current?.showModal();
+        }}>{operationLabels[item]}</button>)}
+      </div>
+      <dialog ref={dialog} className={dialogStyle} aria-labelledby="booking-operation-title" onCancel={event => {
+        if (pending) event.preventDefault();
+      }}>
+        <form action={action} className="space-y-4" key={operation}>
+          <h2 id="booking-operation-title" className="font-semibold">{operationLabels[operation]}?</h2>
+          <input type="hidden" name="operation" value={operation} />
+          <input type="hidden" name="confirmed" value="on" />
+          {operation === "confirm" && <p className="text-sm text-slate-600">Confirmation checks capacity and reserves the requested spaces. Payment verification is separate.</p>}
+          {operation === "cancel" && <p className="text-sm text-slate-600">Cancellation releases reserved parking and shuttle resources. The booking history is kept.</p>}
+          {reviewRequired && <label className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-sm">
+            <input type="checkbox" name="reviewed" required className="mt-1" /> I reviewed the shuttle staffing warning and want to continue.
+          </label>}
+          {needsReason && <Field label="Reason"><textarea name="reason" required maxLength={500} className={input} /></Field>}
+          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <button type="button" className={secondary} disabled={pending} onClick={() => dialog.current?.close()}>Go back</button>
+            <button className={primary} disabled={pending}>{pending ? "Saving..." : operationLabels[operation]}</button>
+          </div>
+        </form>
+      </dialog>
+    </Section>
+  );
+}
