@@ -9,6 +9,12 @@ const dayName = new Intl.DateTimeFormat("en-MY", { dateStyle: "full", timeZone: 
 
 export const highOccupancy = 85;
 
+export function calendarOccupancyTone(percent: number | null) {
+  if (percent === null) return "unknown";
+  if (percent < 50) return "low";
+  return percent > highOccupancy ? "high" : "medium";
+}
+
 export function isCalendarDate(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000")) return false;
   const date = new Date(value + "T00:00:00Z");

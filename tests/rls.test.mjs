@@ -13,7 +13,7 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
   await db.exec(`
     create role anon;
     create role authenticated;
-    create role service_role;
+    create role service_role bypassrls;
     create schema auth;
     create table auth.users (id uuid primary key, email text);
     create function auth.uid() returns uuid language sql stable as $$
@@ -67,6 +67,13 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     return (await db.query(sql, args)).rows;
   }
 
+  async function addRoute(destination, minutes, buffer = 0) {
+    const [{ id }] = await rows("insert into public.shuttle_locations(name) values ($1) returning id", [destination]);
+    await rows(`insert into public.shuttle_routes(origin,destination,estimated_duration_minutes,buffer_minutes)
+      select id,$1,$2,$3 from public.shuttle_locations where name = 'AmanVilla Parking'`, [id, minutes, buffer]);
+    return { origin: "AmanVilla Parking", destination };
+  }
+
   await t.test("anonymous callers cannot execute staff RPCs", async () => {
     await setDatabaseRole("anon");
     await assert.rejects(rows("select * from public.assigned_driver_jobs()"), { code: "42501" });
@@ -114,11 +121,19 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
   });
 
   await t.test("guest requests are private, atomic, deduplicated, rate limited, and consume capacity only after confirmation", async () => {
+    await setDatabaseRole("anon");
+    await assert.rejects(rows("select id from public.shuttle_routes"), { code: "42501" });
+    await setDatabaseRole("authenticated", id(2));
+    assert.deepEqual(await rows("select id from public.shuttle_routes"), []);
+    await setDatabaseRole("service_role");
+    const [route] = await rows(`select r.id from public.shuttle_routes r
+      join public.shuttle_locations a on a.id = r.origin join public.shuttle_locations b on b.id = r.destination
+      where a.name = 'AmanVilla Parking' and b.name = 'KLIA T1'`);
     const draft = {
       name: "Guest", phone: "+60123456789", email: null, type: "covered",
       start: "2027-01-01T01:00:00Z", end: "2027-01-02T02:00:00Z",
       vehicles: [{ plate: "ABC123", model: "Myvi" }, { plate: "XYZ456", model: "Vios" }],
-      departure: { pickup: "2027-01-01T02:00:00Z", location: "KLIA Terminal 1", passengers: 3, suitcases: 2, notes: "Stroller" },
+      departure: { pickup: "2027-01-01T02:00:00Z", routeId: route.id, passengers: 3, suitcases: 2, flight: "MH123", notes: "Stroller" },
       return: null,
     };
     const submit = async (key, data = draft) => (await rows(
@@ -151,21 +166,44 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     assert.equal(booking.status, "pending_confirmation");
     assert.equal(booking.guest_email, null);
     assert.equal((await rows("select id from public.booking_vehicles where booking_id = $1 and parking_space_code is null", [booking.id])).length, 2);
-    assert.deepEqual(await rows("select status, requested_passengers, scheduled_pickup_at from public.shuttle_jobs where booking_id = $1", [booking.id]),
-      [{ status: "draft", requested_passengers: 3, scheduled_pickup_at: null }]);
+    assert.deepEqual(await rows("select status, requested_passengers, scheduled_pickup_at, flight_number from public.shuttle_jobs where booking_id = $1", [booking.id]),
+      [{ status: "draft", requested_passengers: 3, scheduled_pickup_at: null, flight_number: "MH123" }]);
     assert.deepEqual(await rows("select id from public.payments where booking_id = $1", [booking.id]), []);
     assert.deepEqual(await rows("select id from public.bookings where submission_key = $1", [id(52)]), []);
     await rows("select public.admin_booking_transition(id, updated_at, 'confirm', null, true) from public.bookings where id = $1", [booking.id]);
     await setDatabaseRole("service_role");
     assert.deepEqual(await check(), { status: "ok", available: false });
+
+    await setDatabaseRole("authenticated", id(1));
+    const [job] = await rows(`select id, pickup_location, destination, route_id, route_duration_minutes, route_buffer_minutes
+      from public.shuttle_jobs where booking_id = $1`, [booking.id]);
+    assert.deepEqual({ ...job, id: undefined }, {
+      id: undefined, pickup_location: "AmanVilla Parking", destination: "KLIA T1",
+      route_id: route.id, route_duration_minutes: 20, route_buffer_minutes: 10,
+    });
+    await assert.rejects(rows(`select public.admin_save_dispatch(id, updated_at, '2027-01-01 10:00+08',
+      '2027-01-01 10:29+08', '[]'::jsonb, null) from public.shuttle_jobs where id = $1`, [job.id]), { code: "42883" });
+    await rows("update public.shuttle_routes set is_active = false, estimated_duration_minutes = 40 where id = $1", [route.id]);
+    const [{ detail: plan }] = await rows("select public.admin_dispatch_job($1) as detail", [job.id]);
+    assert.equal(Date.parse(plan.dispatch_start), Date.parse(draft.departure.pickup));
+    assert.equal(Date.parse(plan.dispatch_end), Date.parse(draft.departure.pickup) + 30 * 60_000);
+    await rows("select public.admin_save_dispatch($1,$2,'[]'::jsonb,null)", [job.id, plan.version]);
+    const [{ detail: saved }] = await rows("select public.admin_dispatch_job($1) as detail", [job.id]);
+    assert.equal(saved.scheduled_pickup_at, saved.dispatch_start);
+    assert.equal(saved.expected_end_at, saved.dispatch_end);
+    assert.equal((await rows("select count(*)::int as n from public.shuttle_routes where is_active"))[0].n, 5);
+    await setDatabaseRole("service_role");
+    await assert.rejects(rows("select public.submit_guest_booking($1, $2, $3, $4)",
+      [id(57), JSON.stringify({ ...draft, name: "Disabled route" }), "disabled-ip", "disabled-phone"]), { code: "RT001" });
+    assert.deepEqual(await submit(50), receipt);
   });
 
   await t.test("admin list and lifecycle enforce capacity, preserve history, and release cancelled resources", async () => {
     await db.exec("reset role; update public.parking_capacity_rules set capacity = 2 where parking_type = 'uncovered'");
     await setDatabaseRole("authenticated", id(1));
     const leg = {
-      enabled: true, requested: "2028-01-01T03:00:00Z", scheduled: "2028-01-01T04:00:00Z",
-      expectedEnd: "2028-01-01T05:00:00Z", origin: "Lobby", destination: "KLIA Terminal 1", passengers: 2, suitcases: 1,
+      enabled: true, requested: "2028-01-01T03:00:00Z",
+      ...await addRoute("Manual fixture", 50, 10), passengers: 2, suitcases: 1,
     };
     const input = {
       name: "Manual Guest", phone: "+60123400000", type: "uncovered", start: "2028-01-01T01:00:00Z",
@@ -182,6 +220,11 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
       "select public.admin_list_bookings($1,$2,$3,$4,$5,$6,$7,$8,$9) as data", args,
     ))[0].data;
 
+    const [{ detail: legacy }] = await rows("select public.admin_dispatch_job($1) as detail", [id(34)]);
+    assert.equal(legacy.dispatch_start, legacy.scheduled_pickup_at);
+    assert.equal(legacy.dispatch_end, legacy.expected_end_at);
+    await assert.rejects(save({ ...input, departure: { ...leg, requested: null } }), { code: "RT004" });
+    await assert.rejects(save({ ...input, departure: { ...leg, destination: "Unknown route" } }), { code: "RT001" });
     const first = await save(input);
     const second = await save({ ...input, name: "Second Guest", departure: null, vehicles: [
       { plate: "QWE111", model: "Myvi" }, { plate: "ASD222", model: "Vios" },
@@ -197,7 +240,7 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     assert.equal((await list(null, null, null, null, null, null, null, "submitted", 2)).rows.length, 0);
     await assert.rejects(transition(firstDetail.booking, "confirm"), { code: "AV002" });
     const [{ id: smallVehicle }] = await rows("select public.admin_save_shuttle_vehicle(null, 'Small fixture', 'SML111', 'Car', 1, 0, true) as id");
-    await rows(`select public.admin_save_dispatch(id, updated_at, scheduled_pickup_at, expected_end_at,
+    await rows(`select public.admin_save_dispatch(id, updated_at,
       jsonb_build_array(jsonb_build_object('driver_id', $2::uuid, 'vehicle_id', $3::uuid)), 'Fixture shortage')
       from public.shuttle_jobs where id = $1`, [firstDetail.jobs[0].id, id(12), smallVehicle]);
     firstDetail = await detail(first);
@@ -214,11 +257,14 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     const job = firstDetail.jobs[0];
     await rows("select public.admin_save_resource_block('driver', $1, null, '2028-01-01T06:00:00Z', '2028-01-01T07:00:00Z', 'Test leave', false)", [id(12)]);
     await save({ ...input, vehicles: [currentVehicle], departure: {
-      ...leg, version: job.updated_at, scheduled: "2028-01-01T06:00:00Z", expectedEnd: "2028-01-01T07:00:00Z",
+      ...leg, version: job.updated_at, requested: "2028-01-01T06:00:00Z",
     } }, first, firstDetail.booking.updated_at);
     firstDetail = await detail(first);
     assert.equal(firstDetail.jobs[0].scheduled_pickup_at, job.scheduled_pickup_at);
     assert.match(firstDetail.jobs[0].assignment_conflict, /previous schedule was kept/);
+    await assert.rejects(rows(`select public.admin_save_dispatch(id, updated_at,
+      jsonb_build_array(jsonb_build_object('driver_id', $2::uuid, 'vehicle_id', $3::uuid)), 'Fixture shortage')
+      from public.shuttle_jobs where id = $1`, [job.id, id(12), smallVehicle]), { code: "DS004", detail: "driver:unavailable" });
     await transition(firstDetail.booking, "cancel", false, "Customer requested cancellation");
     firstDetail = await detail(first);
     assert.equal(firstDetail.booking.status, "cancelled");
@@ -392,8 +438,8 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
 
     async function createJob(scheduled, expectedEnd, name) {
       const input = { name, phone: "+60123456789", type: "covered", start: "2033-01-03T12:00+08", end: "2033-01-05T12:00+08",
-        vehicles: [{ plate: "JOB111", model: "Myvi" }], departure: { enabled: true, scheduled, expectedEnd,
-          origin: "Lobby", destination: "KLIA Terminal 1", passengers: 4, suitcases: 2 } };
+        vehicles: [{ plate: "JOB111", model: "Myvi" }], departure: { enabled: true, requested: scheduled,
+          ...await addRoute(name + " destination", (Date.parse(expectedEnd + ":00") - Date.parse(scheduled + ":00")) / 60_000), passengers: 4, suitcases: 2 } };
       const [{ id: booking }] = await rows("select public.admin_save_booking(null, null, $1) as id", [JSON.stringify(input)]);
       const [{ id: job }] = await rows("select id from public.shuttle_jobs where booking_id = $1", [booking]);
       return { job, booking };
@@ -401,7 +447,7 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     const first = await createJob(start, end, "Shuttle Fixture One");
     const overlap = await createJob("2033-01-04T08:30+08", "2033-01-04T09:30+08", "Shuttle Fixture Two");
     const next = await createJob(end, "2033-01-04T10:00+08", "Shuttle Fixture Three");
-    const assign = (job, driverId) => rows(`select public.admin_save_dispatch(id, updated_at, scheduled_pickup_at, expected_end_at,
+    const assign = (job, driverId) => rows(`select public.admin_save_dispatch(id, updated_at,
       jsonb_build_array(jsonb_build_object('driver_id', $2::uuid, 'vehicle_id', $3::uuid)), null)
       from public.shuttle_jobs where id = $1`, [job, driverId, vehicle]);
     await assign(first.job, driver);
@@ -443,14 +489,14 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     const [{ id: luggage }] = await rows("select public.admin_save_shuttle_vehicle(null, 'Luggage van', 'DSP222', 'Van', 2, 6, true) as id");
     const input = { name: "Dispatch Fixture", phone: "+60123456789", type: "covered", start: "2034-01-03T08:00+08", end: "2034-01-05T13:00+08",
       vehicles: [{ plate: "DSP333", model: "Myvi" }], departure: { enabled: true, requested: "2034-01-03T09:00+08",
-        origin: "Lobby", destination: "KLIA Terminal 2", passengers: 7, suitcases: 5, flight: "MH200" },
-      return: { enabled: true, requested: "2034-01-04T10:00+08", origin: "KLIA Terminal 2", destination: "Lobby", passengers: 2, suitcases: 1 } };
+        ...await addRoute("Dispatch fixture out", 90), passengers: 7, suitcases: 5, flight: "MH200" },
+      return: { enabled: true, requested: "2034-01-04T23:00+08", ...await addRoute("Dispatch fixture back", 95, 10), passengers: 2, suitcases: 1 } };
     const [{ id: booking }] = await rows("select public.admin_save_booking(null, null, $1) as id", [JSON.stringify(input)]);
     const [{ id: departure }] = await rows("select id from public.shuttle_jobs where booking_id = $1 and job_type = 'departure'", [booking]);
     const [{ id: returning }] = await rows("select id from public.shuttle_jobs where booking_id = $1 and job_type = 'return'", [booking]);
     const job = async jobId => (await rows("select public.admin_dispatch_job($1) as data", [jobId]))[0].data;
-    const save = (state, pairs, override = null, times = ["2034-01-03T09:30+08", "2034-01-03T11:00+08"]) => rows(
-      "select public.admin_save_dispatch($1,$2,$3,$4,$5,$6)", [state.id, state.version, ...times, JSON.stringify(pairs), override]);
+    const save = (state, pairs, override = null) => rows(
+      "select public.admin_save_dispatch($1,$2,$3,$4)", [state.id, state.version, JSON.stringify(pairs), override]);
     const pairA = { driver_id: id(12), vehicle_id: seats };
     const [{ id: relief }] = await rows("select public.admin_save_driver(null, 'Full shift', null, 'DSP-SHIFT', true) as id");
     for (let day = 0; day < 7; day++) await rows("select public.admin_save_driver_shift($1, null, $2, '00:00','24:00',null,null,true)", [relief, day]);
@@ -472,7 +518,7 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     assert.equal(partial.fully_staffed, false);
     assert.equal(partial.seats, 8);
     assert.equal(partial.luggage, 1);
-    assert.notEqual(partial.requested_pickup_at, partial.scheduled_pickup_at);
+    assert.equal(partial.requested_pickup_at, partial.scheduled_pickup_at);
     assert.ok((await rows("select id from public.audit_logs where booking_id = $1 and new_data->>'capacity_override_reason' = $2", [booking, "Portable luggage transfer agreed"])).length);
     await assert.rejects(save(initial, [pairA, pairB]), { code: "DS003" });
 
@@ -489,7 +535,8 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     assert.deepEqual(staffed.pairs.map(row => row.driver_id).sort(), [id(12), relief].sort());
     const [{ data: board }] = await rows("select public.admin_dispatch_board('2034-01-03','2034-01-05','full',1) as data");
     assert.deepEqual(board.jobs.map(item => item.id), [departure]);
-    await save(await job(returning), [pairB], null, ["2034-01-04T23:00+08", "2034-01-05T00:45+08"]);
+    await save(await job(returning), [pairB]);
+    assert.equal(Date.parse((await job(returning)).expected_end_at), Date.parse("2034-01-05T00:45+08:00"));
     const [{ data: overnight }] = await rows("select public.admin_dispatch_board('2034-01-05','2034-01-05','assigned',1) as data");
     assert.deepEqual(overnight.jobs.map(item => item.id), [returning]);
     assert.equal((await job(returning)).fully_staffed, true);
@@ -550,20 +597,23 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     const [{ id: vehicle }] = await rows("select public.admin_save_shuttle_vehicle(null,'Small planner van','OPS900','Van',2,1,true) as id");
     for (let day = 0; day < 7; day++) await rows("select public.admin_save_driver_shift($1,null,$2,'00:00','24:00',null,null,true)", [driver, day]);
     const available = await dashboard(dates.monday, "23:00", "01:00");
-    async function shuttle(date, passengers, suitcases) {
+    const plannerOvernight = await addRoute("Planner overnight", 240);
+    const plannerEvening = await addRoute("Planner evening", 120);
+    async function shuttle(date, passengers, suitcases, overnight = false) {
       const id = await booking(date + "T05:00+08", date + "T22:00+08", "covered", 1, {
-        enabled: true, requested: date + "T19:00+08", origin: "Lobby", destination: "Airport", passengers, suitcases,
+        enabled: true, requested: date + (overnight ? "T22:00+08" : "T19:00+08"),
+        ...(overnight ? plannerOvernight : plannerEvening), passengers, suitcases,
       });
       return (await rows("select id from public.shuttle_jobs where booking_id = $1", [id]))[0].id;
     }
-    const overnight = await shuttle(dates.monday, 6, 2);
+    const overnight = await shuttle(dates.monday, 6, 2, true);
     const missing = await shuttle(dates.wednesday, 3, 1);
     const conflicting = await shuttle(dates.wednesday, 1, 1);
-    const assign = (job, start, end, reason) => rows(`select public.admin_save_dispatch(id,updated_at,$2,$3,
-      jsonb_build_array(jsonb_build_object('driver_id',$4::uuid,'vehicle_id',$5::uuid)),$6) from public.shuttle_jobs where id=$1`,
-    [job, start, end, driver, vehicle, reason]);
-    await assign(overnight, dates.monday + "T22:00+08", dates.tuesday + "T02:00+08", "Fixture capacity shortage");
-    await assign(conflicting, dates.wednesday + "T19:00+08", dates.wednesday + "T21:00+08", null);
+    const assign = (job, reason) => rows(`select public.admin_save_dispatch(id,updated_at,
+      jsonb_build_array(jsonb_build_object('driver_id',$2::uuid,'vehicle_id',$3::uuid)),$4) from public.shuttle_jobs where id=$1`,
+    [job, driver, vehicle, reason]);
+    await assign(overnight, "Fixture capacity shortage");
+    await assign(conflicting, null);
     await rows("select public.admin_save_resource_block('driver',$1,null,$2,$3,'Leave',false)",
       [driver, dates.wednesday + "T20:00+08", dates.wednesday + "T22:00+08"]);
 
@@ -606,14 +656,14 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     const [{ id: vanB }] = await rows("select public.admin_save_shuttle_vehicle(null,'Portal Van B','PORT181','Van',5,4,true) as id");
     async function makeTrip(name, start, end, pairs) {
       const payload = { name, phone: "+60123456789", type: "covered", start, end, vehicles: [{ plate: "PORT100", model: "Myvi" }],
-        departure: { enabled: true, requested: start, origin: "Lobby", destination: "KLIA Terminal 2", passengers: 4, suitcases: 2, flight: "MH123" } };
+        departure: { enabled: true, requested: start, ...await addRoute(name + " destination", (Date.parse(end + ":00") - Date.parse(start + ":00")) / 60_000), passengers: 4, suitcases: 2, flight: "MH123" } };
       const [{ id: booking }] = await rows("select public.admin_save_booking(null,null,$1) as id", [JSON.stringify(payload)]);
       const [{ id: job }] = await rows("select id from public.shuttle_jobs where booking_id = $1", [booking]);
-      await dispatch(job, start, end, pairs);
+      await dispatch(job, pairs);
       return { booking, job };
     }
-    const dispatch = (job, start, end, pairs) => rows(`select public.admin_save_dispatch(id,updated_at,$2,$3,$4,null)
-      from public.shuttle_jobs where id=$1`, [job, start, end, JSON.stringify(pairs)]);
+    const dispatch = (job, pairs) => rows(`select public.admin_save_dispatch(id,updated_at,$2,null)
+      from public.shuttle_jobs where id=$1`, [job, JSON.stringify(pairs)]);
     const pairA = { driver_id: a, vehicle_id: vanA };
     const pairB = { driver_id: b, vehicle_id: vanB };
     const shared = await makeTrip("Shared Portal Rider", dates.today + "T23:00+08", dates.tomorrow + "T02:00+08", [pairA, pairB]);
@@ -622,7 +672,7 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     const late = await makeTrip("Delayed overnight", dates.yesterday + "T20:00+08", dates.yesterday + "T22:00+08", [pairA]);
     const [{ id: lateAssignment }] = await rows("select id from public.shuttle_assignments where job_id=$1", [late.job]);
     await db.exec("reset role");
-    await rows("update public.shuttle_assignments set driver_progress='on_the_way' where id=$1", [lateAssignment]);
+    await rows("update public.shuttle_assignments set driver_progress='arrived' where id=$1", [lateAssignment]);
     await rows("update public.shuttle_jobs set status='in_transit' where id=$1", [late.job]);
     await setDatabaseRole("authenticated", id(1));
     const [activeA, activeB] = (await rows("select id,driver_id from public.shuttle_assignments where job_id=$1 order by driver_id", [shared.job]))
@@ -634,7 +684,9 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     const issue = (id, kind, message) => rows("select public.driver_report_issue($1,$2,$3)", [id, kind, message]);
     const status = async job => (await rows("select status from public.shuttle_jobs where id=$1", [job]))[0].status;
     const finish = async id => {
-      for (const step of ["on_the_way", "arrived", "passenger_picked_up", "completed"]) await progress(id, step);
+      await progress(id, "on_the_way");
+      await assert.rejects(progress(id, "arrived"), { code: "DP002" });
+      await progress(id, "completed");
     };
 
     await assert.rejects(schedule(), { code: "42501" });
@@ -645,7 +697,7 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     assert.equal(scheduleA.today, dates.today);
     assert.ok(!scheduleA.jobs.some(row => row.id === outside.job));
     assert.equal(scheduleA.jobs.find(row => row.id === late.job)?.overdue, true);
-    await progress(lateAssignment, "arrived");
+    await progress(lateAssignment, "completed");
     await assert.rejects(progress(outsideAssignment, "on_the_way"), { code: "DP001" });
     await assert.rejects(issue(outsideAssignment, "delay", "Outside schedule"), { code: "DP001" });
     const tripA = scheduleA.jobs.find(row => row.id === shared.job);
@@ -675,7 +727,7 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     const [{ data: detail }] = await rows("select public.admin_dispatch_job($1) as data", [shared.job]);
     assert.deepEqual(detail.issues.map(event => event.description), ["Traffic at the terminal"]);
     assert.ok((await rows("select id from public.audit_logs where booking_id=$1 and new_data->>'driver_progress'='completed'", [shared.booking])).length);
-    await dispatch(next.job, dates.tomorrow + "T10:00+08", dates.tomorrow + "T12:00+08", [pairB]);
+    await dispatch(next.job, [pairB]);
 
     await setDatabaseRole("authenticated", id(180));
     const notice = (await schedule()).jobs.find(row => row.id === next.job);

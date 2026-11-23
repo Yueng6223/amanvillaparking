@@ -1,10 +1,12 @@
-﻿"use client";
+"use client";
 
 import { useRef, useState, useTransition, type FormEvent, type ReactNode } from "react";
+import { DateTimeFields } from "@/components/date-time-fields";
 import { Card } from "@/components/ui";
 import { copy } from "@/lib/booking/copy";
 import { submissionStorageKey } from "@/lib/booking/receipt";
-import { maxSpaces, shuttleLocations, type Booking, type Language } from "@/lib/booking/validation";
+import { maxSpaces, type Booking, type Language } from "@/lib/booking/validation";
+import type { ShuttleRoute } from "@/lib/booking/routes";
 import { reviewBooking, submitBooking } from "./actions";
 
 type Labels = (typeof copy)[Language];
@@ -23,9 +25,15 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return <Card className="space-y-4 p-4 sm:p-6"><h2 className="text-lg font-semibold">{title}</h2>{children}</Card>;
 }
 
-function ShuttleFields({ direction, t }: { direction: "departure" | "return"; t: Labels }) {
+function ShuttleFields({ direction, t, routes }: { direction: "departure" | "return"; t: Labels; routes: ShuttleRoute[] }) {
   const [enabled, setEnabled] = useState(false);
-  const [location, setLocation] = useState(shuttleLocations[0]);
+  const [origin, setOrigin] = useState("");
+  const [destination, setDestination] = useState("");
+  const origins = [...new Map(routes.map(route => [route.origin.id, route.origin])).values()]
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const destinations = routes.filter(route => route.origin.id === origin)
+    .sort((a, b) => a.destination.name.localeCompare(b.destination.name));
+  const selected = destinations.find(route => route.destination.id === destination);
   return (
     <Section title={t[direction]}>
       <fieldset>
@@ -37,18 +45,36 @@ function ShuttleFields({ direction, t }: { direction: "departure" | "return"; t:
       </fieldset>
       {enabled && <>
         <div className={grid}>
-          <Field label={direction === "departure" ? t.destination : t.pickupLocation}>
-            <select className={input} name={direction + "Location"} value={location} onChange={event => setLocation(event.target.value)}>
-              {shuttleLocations.map(option => <option key={option}>{option}</option>)}
+          <Field label={t.origin}>
+            <select className={input} name={direction + "Origin"} value={origin} required onChange={event => {
+              setOrigin(event.target.value);
+              setDestination("");
+            }}>
+              <option value="">{t.selectLocation}</option>
+              {origins.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
             </select>
           </Field>
-          <Field label={t.pickup}><input className={input} name={direction + "Pickup"} type="datetime-local" required /></Field>
+          <Field label={t.destination}>
+            <select className={input} name={direction + "Destination"} value={destination} required
+              onChange={event => setDestination(event.target.value)}>
+              <option value="">{t.selectLocation}</option>
+              {destinations.map(({ destination }) => <option key={destination.id} value={destination.id}>{destination.name}</option>)}
+            </select>
+          </Field>
+          <DateTimeFields label={t.pickup} name={direction + "Pickup"} className={input} required
+            dateLabel={t.dateLabel} timeLabel={t.timeLabel} timePlaceholder={t.selectTime} />
           <Field label={t.passengers}><input className={input} name={direction + "Passengers"} type="number" min="1" max="100" defaultValue="1" required /></Field>
           <Field label={t.suitcases}><input className={input} name={direction + "Suitcases"} type="number" min="0" max="100" defaultValue="0" required /></Field>
         </div>
-        {direction === "return" && location !== "ERL Salak Tinggi" &&
-          <Field label={t.flight}><input className={input} name="returnFlight" maxLength={12} placeholder="MH 123" /></Field>}
-        <Field label={direction === "departure" ? t.luggage : t.notes}>
+        {!routes.length && <p role="status" className="text-sm text-slate-600">{t.noRoutes}</p>}
+        <Field label={t.flight}><input className={input} name={direction + "Flight"} maxLength={12} placeholder="MH 123" /></Field>
+        {(direction === "departure" || !selected || selected.origin.is_airport) && (
+          <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
+            <h3 className="font-semibold text-slate-900">{t.waitingPolicy}</h3>
+            <p>{direction === "departure" ? t.departureWait : t.airportWait}</p>
+          </div>
+        )}
+        <Field label={t.notes}>
           <textarea className={input} name={direction + "Notes"} maxLength={500} rows={2} />
         </Field>
       </>}
@@ -72,7 +98,7 @@ function Summary({ booking, available, t, language }: Review & { t: Labels; lang
         {(["departure", "return"] as const).map(direction => {
           const leg = booking[direction];
           return <div key={direction}><dt className="font-semibold">{t[direction]}</dt>
-            {leg ? <><dd>{leg.location} · {date.format(new Date(leg.pickup))}</dd><dd>{leg.passengers} {t.passengers.toLowerCase()} · {leg.suitcases} {t.suitcases.toLowerCase()}</dd>
+            {leg ? <><dd>{leg.origin} → {leg.destination} · {date.format(new Date(leg.pickup))}</dd><dd>{t.estimatedEnd} {date.format(new Date(leg.estimatedEnd))}</dd><dd>{leg.passengers} {t.passengers.toLowerCase()} · {leg.suitcases} {t.suitcases.toLowerCase()}</dd>
               {leg.flight && <dd>{leg.flight}</dd>}{leg.notes && <dd className="break-words">{leg.notes}</dd>}</> : <dd>{t.no}</dd>}
           </div>;
         })}
@@ -81,7 +107,7 @@ function Summary({ booking, available, t, language }: Review & { t: Labels; lang
   );
 }
 
-export function BookingForm() {
+export function BookingForm({ routes }: { routes: ShuttleRoute[] }) {
   const [language, setLanguage] = useState<Language>("en");
   const [spaces, setSpaces] = useState(1);
   const [review, setReview] = useState<Review | null>(null);
@@ -145,8 +171,10 @@ export function BookingForm() {
           </Section>
           <Section title={t.parking}>
             <div className={grid}>
-              <Field label={t.start}><input className={input} name="start" type="datetime-local" required /></Field>
-              <Field label={t.end}><input className={input} name="end" type="datetime-local" required /></Field>
+              <DateTimeFields label={t.start} name="start" className={input} required
+                dateLabel={t.dateLabel} timeLabel={t.timeLabel} timePlaceholder={t.selectTime} />
+              <DateTimeFields label={t.end} name="end" className={input} required
+                dateLabel={t.dateLabel} timeLabel={t.timeLabel} timePlaceholder={t.selectTime} />
               <Field label={t.type}><select className={input} name="parkingType"><option value="covered">{t.covered}</option><option value="uncovered">{t.uncovered}</option></select></Field>
               <Field label={t.spaces}><select className={input} name="spaces" value={spaces} onChange={event => setSpaces(Number(event.target.value))}>
                 {Array.from({ length: maxSpaces }, (_, i) => i + 1).map(count => <option key={count}>{count}</option>)}
@@ -162,8 +190,8 @@ export function BookingForm() {
               </fieldset>
             ))}
           </Section>
-          <ShuttleFields direction="departure" t={t} />
-          <ShuttleFields direction="return" t={t} />
+          <ShuttleFields direction="departure" t={t} routes={routes} />
+          <ShuttleFields direction="return" t={t} routes={routes} />
           <Section title={t.review}>
             {review ? <>
               <Summary {...review} t={t} language={language} />
@@ -173,6 +201,7 @@ export function BookingForm() {
             </> : <p className="text-sm text-slate-600">{t.guarantee}</p>}
             {error && <p role="alert" className="text-sm font-medium text-red-700">{t.errors[error]}</p>}
             <button className={button} type="submit">{pending ? (review ? t.submitting : t.checking) : (review ? t.submit : t.check)}</button>
+            {review && <p className="text-sm text-slate-600">{t.confirmationNotice}</p>}
           </Section>
         </fieldset>
       </form>

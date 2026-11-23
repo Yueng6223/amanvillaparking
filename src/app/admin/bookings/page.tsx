@@ -42,7 +42,12 @@ export default async function BookingsPage({ searchParams }: { searchParams: Pro
   return (
     <>
       <PageHeader title="Bookings" description="Manage parking and shuttle reservations. Dates are shown in Malaysia time."
-        action={<Link href={basePath + "/new"} className="self-start rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white">New booking</Link>} />
+        action={<div className="flex flex-wrap gap-2">
+          <a href="/api/admin/bookings/export" className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-teal-800">
+            Export all bookings (CSV)
+          </a>
+          <Link href={basePath + "/new"} className="rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white">New booking</Link>
+        </div>} />
       <Card className="mb-5 p-4 sm:p-5">
         <form action={basePath} method="GET" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <label className="text-sm font-medium sm:col-span-2">Search

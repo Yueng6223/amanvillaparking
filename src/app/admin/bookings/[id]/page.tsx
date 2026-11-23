@@ -1,4 +1,4 @@
-﻿import { PaymentSection } from "@/app/admin/payments/payment-section";
+import { PaymentSection } from "@/app/admin/payments/payment-section";
 import type { PaymentSummary } from "@/lib/payments/model";
 import { malaysiaDate } from "@/lib/parking/calendar";
 import { resourceIssues } from "@/lib/resources/model";
@@ -8,6 +8,7 @@ import { Badge, Card, PageHeader } from "@/components/ui";
 import { requirePageRole } from "@/lib/auth/authorize";
 import { isUuid } from "@/lib/admin-bookings/input";
 import { basePath, displayDate, displayStatus, parkingLabels, staffingLabels, statusLabels, type BookingDetail } from "@/lib/admin-bookings/model";
+import { activeShuttleRoutes } from "@/lib/booking/route-catalog";
 import { BookingEditor, BookingOperations } from "../editor";
 
 
@@ -119,12 +120,13 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
   const client = await requirePageRole("admin");
   const { id } = await params;
   const back = <Link href={basePath} className="mb-4 inline-block text-sm font-medium text-teal-800 underline">Back to bookings</Link>;
-  if (id === "new") return <>{back}<PageHeader title="New booking" description="Record a pending request. Enter dates and times in Malaysia time." /><BookingEditor /></>;
+  if (id === "new") return <>{back}<PageHeader title="New booking" description="Record a pending request. Enter dates and times in Malaysia time." /><BookingEditor routes={await activeShuttleRoutes().catch(() => [])} /></>;
   if (!isUuid(id)) notFound();
 
-  const [{ data, error }, payment] = await Promise.all([
+  const [{ data, error }, payment, routes] = await Promise.all([
     client.rpc("admin_booking_detail", { p_id: id }),
     client.rpc("admin_booking_payments", { p_booking: id }),
+    activeShuttleRoutes().catch(() => []),
   ]);
   if (error) return <>{back}<p role="alert">This booking could not be loaded. Refresh to try again.</p></>;
   if (!data) notFound();
@@ -134,7 +136,11 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
   return (
     <>
       {back}
-      <PageHeader title={booking.reference ?? "Booking details"} description="Dates and times are shown in Malaysia time." />
+      <PageHeader title={booking.reference ?? "Booking details"} description="Dates and times are shown in Malaysia time."
+        action={<Link href={basePath + "/" + booking.id + "/print"} prefetch={false}
+          className="self-start rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-teal-800">
+          Print / Save as PDF
+        </Link>} />
       <div className="space-y-4">
         <BookingOverview detail={detail} />
         <BookingOperations detail={{ booking, staffing: detail.staffing }} key={"actions-" + booking.updated_at} />
@@ -142,7 +148,7 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
         <PaymentSection booking={id} summary={payment.error ? null : payment.data as PaymentSummary | null} today={malaysiaDate(new Date())} />
         {editable && <details className="rounded-xl border border-slate-200 bg-white p-4" key={"editor-" + booking.updated_at}>
           <summary className="cursor-pointer font-semibold">Edit booking details</summary>
-          <div className="mt-4"><BookingEditor detail={{ booking, vehicles: detail.vehicles, jobs: detail.jobs }} /></div>
+          <div className="mt-4"><BookingEditor routes={routes} detail={{ booking, vehicles: detail.vehicles, jobs: detail.jobs }} /></div>
         </details>}
         <AuditHistory detail={detail} />
       </div>

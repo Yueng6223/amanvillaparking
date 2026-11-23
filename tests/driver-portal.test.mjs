@@ -20,6 +20,11 @@ test("driver schedules use half-open Malaysia day boundaries across midnight", (
   assert.deepEqual(tripsInWindow(schedule, "today").map(job => job.id), ["overdue", "overnight"]);
   assert.deepEqual(tripsInWindow(schedule, "tomorrow").map(job => job.id), ["overnight", "midnight"]);
   assert.deepEqual(tripsInWindow(schedule, "week").map(job => job.id), ["overdue", "overnight", "midnight"]);
-  assert.equal(progressNext.passenger_picked_up, "completed");
-  assert.equal(progressNext.completed, null);
+});
+
+test("drivers start and end trips in two actions, including legacy in-progress trips", () => {
+  assert.deepEqual(progressNext, {
+    assigned: "on_the_way", on_the_way: "completed", arrived: "completed",
+    passenger_picked_up: "completed", completed: null,
+  });
 });

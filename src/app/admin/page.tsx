@@ -1,217 +1,173 @@
 ﻿import Link from "next/link";
-import { Card, CardHeader, PageHeader, Table } from "@/components/ui";
+import { ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
 import { Suspense } from "react";
-import { DispatchEditor } from "@/app/admin/dispatch/editor";
-import { isUuid } from "@/lib/admin-bookings/input";
-import { displayDate, parkingLabels } from "@/lib/admin-bookings/model";
+import { Badge, Card, PageHeader } from "@/components/ui";
 import { requirePageRole } from "@/lib/auth/authorize";
-import type { DispatchJob } from "@/lib/dispatch/model";
-import { dayLabel, isCalendarDate, malaysiaDate } from "@/lib/parking/calendar";
-import { addDays, datePresets, driverWindow, operationsDates, type DatePreset } from "@/lib/operations/dates";
+import { dispatchLink } from "@/lib/dispatch/links";
+import { addDays, dashboardDates, dashboardHref, dashboardPageDates, weekStart, type DashboardView } from "@/lib/operations/dates";
 import type { OperationsDashboard } from "@/lib/operations/model";
-import type { Outstanding } from "@/lib/payments/model";
-import { formatMyr } from "@/lib/payments/money";
-import { DailyOperations, DriverTimeline, HighDemand, WeeklyPlanner, dispatchLink } from "./operations/planner";
+import { dayLabel, highOccupancy, isCalendarDate, malaysiaDate } from "@/lib/parking/calendar";
+import type { Overview } from "@/lib/parking/model";
+import { CustomRange } from "./operations/custom-range";
+import { ParkingAvailability, parkingHref } from "./operations/parking-availability";
+import { DailyOperations, RangePlanner } from "./operations/planner";
 
 type Query = Record<string, string | string[] | undefined>;
-const input = "mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm";
-const button = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50";
-
-function read(query: Query, key: string) {
-  return typeof query[key] === "string" ? query[key].trim().slice(0, 100) : "";
+const buttonBase = "inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border px-3 py-2 text-sm font-medium";
+const button = buttonBase + " border-slate-300 bg-white hover:bg-slate-50";
+const selectedButton = buttonBase + " border-teal-800 bg-teal-800 text-white hover:bg-teal-900";
+function selectedDate(value: Query[string]) {
+  return typeof value === "string" && isCalendarDate(value) ? value : undefined;
 }
 
-function date(query: Query, key: string) {
-  const value = read(query, key);
-  return isCalendarDate(value) ? value : undefined;
-}
-
-function Metric({ label, value, detail }: { label: string; value: number | string; detail?: string }) {
-  return <Card className="p-4">
-    <p className="text-sm text-slate-600">{label}</p>
-    <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
-    {detail && <p className="mt-1 text-xs text-slate-600">{detail}</p>}
-  </Card>;
-}
-
-function DashboardMetrics({ data, day, interval, range }: {
-  data: OperationsDashboard; day: string; interval: ReturnType<typeof driverWindow>; range: string;
+function Summary({ data, from, to, parking }: {
+  data: OperationsDashboard; from: string; to: string; parking: Parameters<typeof ParkingAvailability>[0];
 }) {
-  const { kpis, parking } = data;
-  return (
-    <>
-      <section aria-labelledby="live-kpis" className="space-y-2">
-        <h2 id="live-kpis" className="font-semibold">Live parking and today’s movements</h2>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <Metric label="Occupied spaces now" value={kpis.occupied} />
-          {parking.map(item => (
-            <Metric key={item.parking_type} label={parkingLabels[item.parking_type] + " spaces available now"}
-              value={item.available ?? "—"} detail={item.capacity === null ? "Capacity is not configured" : item.occupied + " occupied / " + item.capacity + " total"} />
-          ))}
-          <Metric label="Today’s confirmed check-ins" value={kpis.check_ins} />
-          <Metric label="Today’s confirmed check-outs" value={kpis.check_outs} />
-        </div>
-      </section>
-      <section aria-labelledby="dispatch-kpis" className="space-y-2">
-        <div><h2 id="dispatch-kpis" className="font-semibold">Dispatch in selected range</h2><p className="text-sm text-slate-600">{range}</p></div>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Metric label="Unassigned shuttle jobs" value={kpis.unassigned} />
-          <Metric label="Partially staffed shuttle jobs" value={kpis.partial} />
-          <Metric label="Jobs with driver or vehicle conflicts" value={kpis.conflicts} />
-          <Metric label="Drivers available for selected interval" value={kpis.available_drivers ?? "—"}
-            detail={interval ? day + " · " + interval.start + "–" + interval.end + (interval.overnight ? " next day" : "") + " MYT · " + kpis.active_drivers + " active drivers" : "Choose an interval below"} />
-        </div>
-      </section>
-    </>
-  );
+  const { kpis } = data;
+  const cards = [
+    { label: "Pending bookings", value: kpis.pending_bookings, href: "/admin/bookings?status=pending_confirmation" },
+    { label: "Unassigned shuttle jobs", value: kpis.unassigned, href: dispatchLink(from, to, { filter: "unassigned" }) },
+    { label: "Pending payment verification", value: kpis.pending_payments, scope: "Unverified payment records across all dates", href: "/admin/payments?status=unverified" },
+  ];
+  return <section aria-labelledby="ops-summary" className="space-y-2">
+    <h2 id="ops-summary" className="text-lg font-semibold">Summary</h2>
+    <div className={"grid grid-cols-2 gap-2 lg:gap-3 " + (parking.dates.length > 1 ? "lg:grid-cols-3" : "lg:grid-cols-4")}>
+      {cards.map(card => <Card key={card.label} className="min-w-0">
+        <Link href={card.href} prefetch={false} className="block h-full rounded-xl p-3 hover:bg-slate-50 sm:p-4">
+          <div className="flex items-start justify-between gap-2 text-sm font-medium text-slate-700">
+            <span>{card.label}</span><ArrowUpRight aria-hidden="true" className="h-4 w-4 shrink-0 text-teal-700" />
+          </div>
+          <p className="mt-1 text-2xl font-semibold tabular-nums text-slate-950">{card.value}</p>
+          {card.scope && <p className="mt-1 text-xs text-slate-600">{card.scope}</p>}
+        </Link>
+      </Card>)}
+      <ParkingAvailability {...parking} />
+    </div>
+  </section>;
 }
 
-function Attention({ data, from, to }: { data: OperationsDashboard; from: string; to: string }) {
+function NeedsAttention({ data, from, to, today }: { data: OperationsDashboard; from: string; to: string; today: string }) {
   const { kpis } = data;
   const rows = [
-    { label: "Pending booking requests", value: kpis.pending_bookings, href: "/admin/bookings?status=pending_confirmation" },
-    { label: "Pending payment verification", value: kpis.pending_payments, href: "/admin/payments?status=unverified" },
-    { label: "Unassigned jobs in range", value: kpis.unassigned, href: dispatchLink(from, to, { filter: "unassigned" }) },
-    { label: "Partially staffed jobs in range", value: kpis.partial, href: dispatchLink(from, to, { filter: "partial" }) },
-    { label: "Driver or vehicle conflicts in range", value: kpis.conflicts, href: dispatchLink(from, to, { filter: "conflicts" }) },
-  ];
-  return <Card className="space-y-3 p-4 sm:p-5">
-    <h2 className="font-semibold">Attention Required</h2>
-    <ul className="divide-y text-sm">
-      {rows.map(row => <li key={row.label} className="flex items-center justify-between gap-3 py-2">
-        <Link href={row.href} className="font-medium text-teal-800 underline">{row.label}</Link>
-        <span className={"rounded-full px-2 py-1 tabular-nums " + (row.value ? "bg-amber-100 text-amber-950" : "bg-slate-100 text-slate-700")}>{row.value}</span>
-      </li>)}
-    </ul>
-    {rows.every(row => row.value === 0) && <p className="text-sm text-slate-600">Nothing needs attention in these queues.</p>}
-  </Card>;
-}
-
-function OutstandingBalances({ data }: { data: Outstanding | null }) {
-  return <Card>
-    <CardHeader title="Outstanding balances" description="Bookings with a total set and a positive balance after verified transactions." />
-    {data ? <>
-      <div className="px-5 py-4">
-        <p className="text-2xl font-semibold tabular-nums">{formatMyr(data.total)}</p>
-        <p className="text-sm text-slate-600">{data.count} {data.count === 1 ? "booking" : "bookings"} with a balance due</p>
-      </div>
-      {data.records.length > 0 && <Table headers={["Booking", "Customer", "Balance due"]} rows={data.records.map(row => [
-        <Link key={row.id} href={"/admin/bookings/" + row.id} className="font-semibold text-teal-800 underline">{row.reference ?? "View booking"}</Link>,
-        row.customer ?? "—", formatMyr(row.balance),
-      ])} />}
-    </> : <p className="p-5 text-sm" role="alert">Outstanding balances could not be loaded.</p>}
-  </Card>;
+    { label: "Driver or vehicle conflicts", count: kpis.conflicts, critical: true, href: dispatchLink(from, to, { filter: "conflicts" }) },
+    { label: "Unassigned shuttle jobs", count: kpis.unassigned, href: dispatchLink(from, to, { filter: "unassigned" }) },
+    { label: "Partially staffed shuttle jobs", count: kpis.partial, href: dispatchLink(from, to, { filter: "partial" }) },
+    { label: "Pending booking approvals", count: kpis.pending_bookings, href: "/admin/bookings?status=pending_confirmation" },
+    { label: "Pending payment verification", count: kpis.pending_payments, href: "/admin/payments?status=unverified" },
+  ].filter(row => row.count > 0);
+  const warning = (data.high_demand ?? []).find(row => row.day >= today && row.day >= from && row.day <= to)
+    ?? (data.week ?? []).flatMap(day => day.parking.map(row => ({ ...row, day: day.day })))
+      .find(row => row.day >= today && row.day >= from && row.day <= to && row.configured && row.demand_percent >= highOccupancy);
+  return <section aria-labelledby="ops-attention" className="space-y-2">
+    <h2 id="ops-attention" className="text-lg font-semibold">Needs Attention</h2>
+    <Card>
+      {!rows.length && !warning ? <p className="p-4 text-sm text-slate-600">Nothing needs attention for this view.</p> :
+        <ul className="divide-y divide-slate-200">
+          {rows.map(row => <li key={row.label}>
+            <Link href={row.href} prefetch={false} className="flex items-center justify-between gap-2 px-4 py-2.5 text-sm font-medium text-teal-800 hover:bg-slate-50">
+              {row.label}<Badge tone={row.critical ? "red" : "amber"}>{row.count}</Badge>
+            </Link>
+          </li>)}
+          {warning && <li>
+            <Link href={parkingHref(warning.day) + "#selected-day"} prefetch={false}
+              className="flex items-center justify-between gap-2 px-4 py-2.5 text-sm font-medium text-teal-800 hover:bg-slate-50">
+              Parking demand warning <Badge tone="amber">{warning.demand_percent}% projected</Badge>
+            </Link>
+          </li>}
+        </ul>}
+    </Card>
+  </section>;
 }
 
 async function OperationsPage({ searchParams }: { searchParams: Promise<Query> }) {
   const client = await requirePageRole("admin");
   const query = await searchParams;
-  const today = malaysiaDate(new Date());
-  const key = read(query, "period");
-  const preset = Object.hasOwn(datePresets, key) ? key as DatePreset : "today";
-  const { from, to, week, day } = operationsDates(today, preset, {
-    from: date(query, "from"), to: date(query, "to"), day: date(query, "day"), week: date(query, "week"),
+  const now = new Date();
+  const today = malaysiaDate(now);
+  const tomorrow = addDays(today, 1);
+  const view: DashboardView = query.view === "next7" || query.view === "custom" || query.view === "week" ? query.view
+    : query.period === "week" ? "week" : query.period === "custom" ? "custom" : "day";
+  const explicitDate = view === "custom" ? selectedDate(query.from) : selectedDate(query.date)
+    ?? selectedDate(view === "week" ? query.week ?? query.day : query.day)
+    ?? selectedDate(query.from) ?? (query.period === "tomorrow" ? tomorrow : undefined);
+  const { day, from, to } = dashboardDates(today, view, explicitDate, selectedDate(query.to));
+  const rangeValid = from <= to && isCalendarDate(to);
+  const label = from === to ? dayLabel(from) : rangeValid ? dayLabel(from) + " to " + dayLabel(to) : "Select a valid date range";
+  const requestedPage = typeof query.page === "string" && /^[1-9]\d{0,6}$/.test(query.page) ? Number(query.page) : 1;
+  const { dates, page, pages } = dashboardPageDates(from, rangeValid ? to : from, requestedPage);
+  const firstWeek = weekStart(dates[0]);
+  const weeks = [...new Set(dates.map(weekStart))];
+  const liveParking = view === "day" && day === today;
+  const months = liveParking ? [] : [...new Set(dates.map(date => date.slice(0, 7) + "-01"))];
+  const loadReport = (start: string, end: string, week: string, date: string) => client.rpc("admin_operations_dashboard", {
+    p_from: start, p_to: end, p_week: week, p_day: date, p_driver_start: null, p_driver_end: null,
   });
-  const intervalStart = read(query, "driverStart");
-  const intervalEnd = read(query, "driverEnd");
-  const interval = driverWindow(intervalStart, intervalEnd);
-  const rangeInvalid = from > to;
-  const jobInput = read(query, "job");
-  const jobId = isUuid(jobInput) ? jobInput : null;
-  const [report, balances, jobRecord] = await Promise.all([
-    rangeInvalid ? null : client.rpc("admin_operations_dashboard", {
-      p_from: from, p_to: to, p_week: week, p_day: day, p_driver_start: interval?.start ?? null, p_driver_end: interval?.end ?? null,
-    }),
-    client.rpc("admin_outstanding_balances"),
-    jobId ? client.rpc("admin_dispatch_job", { p_job: jobId }) : null,
-  ]);
-  const data = report?.error ? null : report?.data as OperationsDashboard | null | undefined;
-  const outstanding = balances.error ? null : balances.data as Outstanding | null;
-  const job = jobRecord?.error ? null : jobRecord?.data as DispatchJob | null | undefined;
-  const previous = addDays(week, -7);
-  const next = addDays(week, 7);
-  const range = dayLabel(from) + (to === from ? "" : " to " + dayLabel(to));
-  const state = { period: preset, from, to, week, day, driverStart: intervalStart, driverEnd: intervalEnd };
+  const [primary, additional, parkingMonths] = rangeValid ? await Promise.all([
+    loadReport(from, to, firstWeek, weekStart(day) === firstWeek ? day : dates[0]),
+    Promise.all(weeks.slice(1).map(week => loadReport(week, addDays(week, 6), week, week))),
+    Promise.all(months.map(month => client.rpc("admin_parking_overview", { p_month: month, p_day: month }))),
+  ]) : [null, [], []] as const;
+  const report = primary?.error ? null : primary?.data as OperationsDashboard | null;
+  const reports: Record<string, OperationsDashboard> = Object.fromEntries(
+    [primary, ...additional].flatMap((response, index) => response?.data && !response.error
+      ? [[weeks[index], response.data as OperationsDashboard]] : []));
+  const parking = {
+    dates, now, current: liveParking ? report?.parking ?? [] : undefined,
+    calendar: parkingMonths.flatMap(response => response.error ? [] : (response.data as Overview | null)?.calendar ?? []),
+  };
 
-  function href(overrides: Record<string, string>) {
-    const params = new URLSearchParams({ ...state, ...overrides });
-    for (const [name, text] of [...params]) if (!text) params.delete(name);
-    return "/admin?" + params.toString();
-  }
+  const previous = addDays(day, -1);
+  const next = addDays(day, 1);
+  const views = [
+    { label: "Today", href: dashboardHref("day"), selected: view === "day" && day === today },
+    { label: "Tomorrow", href: dashboardHref("day", tomorrow), selected: view === "day" && day === tomorrow },
+    { label: "Next 7 Days", href: dashboardHref("next7"), selected: view === "next7" },
+  ];
 
-  return (
-    <>
-      <PageHeader title="Operations dashboard" description="AmanVilla Parking · Malaysia time"
-        action={<nav aria-label="Operations shortcuts" className="flex flex-wrap gap-2">
-          <Link href="/admin/bookings/new" className="rounded-lg bg-teal-700 px-3 py-2 text-sm font-semibold text-white">New booking</Link>
-          <Link href="/admin/bookings" className={button}>Bookings</Link>
-          <Link href={rangeInvalid ? "/admin/dispatch" : dispatchLink(from, to)} className={button}>Dispatch board</Link>
-        </nav>} />
-      <div className="space-y-5">
-        <Card className="space-y-4 p-4 sm:p-5">
-          <nav aria-label="Date presets" className="flex flex-wrap gap-2">
-            {Object.entries(datePresets).filter(([key]) => key !== "custom").map(([period, label]) => (
-              <Link key={period} href={href({ period, from: "", to: "", week: "", day: "" })} prefetch={false}
-                aria-current={preset === period ? "page" : undefined}
-                className={button + (preset === period ? " border-teal-700 bg-teal-50 text-teal-900" : "")}>{label}</Link>
-            ))}
-          </nav>
-          <form action="/admin" method="get" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <input type="hidden" name="period" value="custom" />
-            {interval && <><input type="hidden" name="driverStart" value={interval.start} /><input type="hidden" name="driverEnd" value={interval.end} /></>}
-            <label className="text-sm font-medium">From<input type="date" name="from" className={input} defaultValue={from} required /></label>
-            <label className="text-sm font-medium">Through<input type="date" name="to" className={input} defaultValue={to} required /></label>
-            <div className="flex items-end"><button className={button}>Apply custom range</button></div>
-          </form>
-        </Card>
-
-        {rangeInvalid ? <p role="alert" className="rounded-lg bg-red-50 p-4 text-red-900">Choose an end date on or after the start date.</p>
-        : !data ? <Card className="space-y-2 p-4"><p role="alert">Operations data could not be loaded.</p><Link className="text-sm text-teal-800 underline" href={href({})}>Retry</Link></Card>
-        : <>
-          <DashboardMetrics data={data} day={day} interval={interval} range={range} />
-          <div className="grid gap-4 xl:grid-cols-2"><Attention data={data} from={from} to={to} /><HighDemand rows={data.high_demand} /></div>
-
-          <Card className="space-y-3 p-4 sm:p-5">
-            <div><h2 className="font-semibold">Driver availability window</h2>
-              <p className="text-sm text-slate-600">Checked for {dayLabel(day)} and applied to each planner day. An earlier end time continues into the next day.</p></div>
-            <form action="/admin" method="get" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {Object.entries({ period: preset, from, to, week, day }).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
-              <label className="text-sm font-medium">Window start (MYT)<input type="time" name="driverStart" className={input} defaultValue={intervalStart} required /></label>
-              <label className="text-sm font-medium">Window end (MYT)<input type="time" name="driverEnd" className={input} defaultValue={intervalEnd} required /></label>
-              <div className="flex flex-wrap items-end gap-3">
-                <button className={button}>Check driver availability</button>
-                {interval && <Link href={href({ driverStart: "", driverEnd: "" })} className="mb-2 text-sm text-teal-800 underline">Clear</Link>}
-              </div>
-            </form>
-            {!interval && (intervalStart || intervalEnd) && <p role="alert" className="text-sm text-red-700">Enter two different times for the driver window.</p>}
-          </Card>
-
-          <WeeklyPlanner days={data.week} selected={day} dayHref={selected => href({ day: selected })}
-            previous={isCalendarDate(previous) ? href({ week: previous, day: previous }) : undefined}
-            next={isCalendarDate(next) ? href({ week: next, day: next }) : undefined} />
-          {jobId && <Card className="scroll-mt-6 space-y-3 p-4 sm:p-5">
-            <div id="quick-assignment" className="scroll-mt-6 flex items-center justify-between gap-2">
-              <h2 className="font-semibold">Quick assignment</h2>
-              <Link href={href({}) + "#daily-operations"} className="text-sm text-teal-800 underline">Close</Link>
-            </div>
-            {job ? <>
-              <p className="text-sm">{job.reference ?? "Shuttle job"} · {job.pickup_location} to {job.destination}</p>
-              <p className="text-sm text-slate-600">Requested pickup {displayDate(job.requested_pickup_at)} · {job.passengers} passengers · {job.suitcases} large suitcases</p>
-              {job.editable ? <DispatchEditor job={job} key={job.id + ":" + job.version} /> : <p className="text-sm">This job is read-only in its current status.</p>}
-              <Link href={dispatchLink(day, day, { job: job.id })} className="text-sm text-teal-800 underline">Open full dispatch details</Link>
-            </> : <p role="alert">This shuttle job could not be loaded.</p>}
-          </Card>}
-          <DailyOperations day={day} data={data} quickHref={id => href({ job: id })} />
-          <DriverTimeline entries={data.timeline} days={data.week} />
-        </>}
-        <OutstandingBalances data={outstanding} />
+  return <>
+    <PageHeader title="Operations dashboard" description={"Malaysia today · " + dayLabel(today)}
+      action={<Link href="/admin/bookings/new" className="inline-flex min-h-10 items-center rounded-lg bg-teal-700 px-3 py-2 text-sm font-semibold text-white">New booking</Link>} />
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-2">
+          <CustomRange key={view + ":" + from + ":" + to} selected={view === "custom"} from={from} to={rangeValid ? to : from} button={button}>
+            {views.map(item => <Link key={item.label} href={item.href} prefetch={false}
+              className={item.selected ? selectedButton : button}
+              aria-current={item.selected ? "page" : undefined}>{item.label}</Link>)}
+          </CustomRange>
+          <p className="text-sm font-semibold text-slate-700">{label}</p>
+        </div>
+        <nav aria-label="Navigate operations dates" className="flex flex-wrap gap-2">
+          {view === "day" && isCalendarDate(previous) && <Link href={dashboardHref(view, previous)} className={button} prefetch={false}>
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />Previous day</Link>}
+          {view === "day" && isCalendarDate(next) && <Link href={dashboardHref(view, next)} className={button} prefetch={false}>
+            Next day<ChevronRight className="h-4 w-4" aria-hidden="true" /></Link>}
+          {(view !== "day" || day !== today) && <Link href={dashboardHref("day")} className={button}>Back to Today</Link>}
+        </nav>
       </div>
-    </>
-  );
+      {!rangeValid ? <p role="alert" className="rounded-lg bg-red-50 p-4 text-sm text-red-900">Choose an end date on or after the start date.</p>
+        : !report ? <Card className="p-4"><p role="alert">Operations data could not be loaded. Refresh to try again.</p></Card> : <>
+        <Summary data={report} from={from} to={to} parking={parking} />
+        {pages > 1 && <nav aria-label="Date range pages" className="flex flex-wrap items-center justify-end gap-2 text-sm">
+          <span>Showing {dayLabel(dates[0])} to {dayLabel(dates.at(-1) ?? dates[0])}</span>
+          {page > 1 && <Link className={button} href={dashboardHref(view, from, to, page - 1)} prefetch={false}>Previous dates</Link>}
+          {page < pages && <Link className={button} href={dashboardHref(view, from, to, page + 1)} prefetch={false}>Next dates</Link>}
+        </nav>}
+        <NeedsAttention data={report} from={from} to={to} today={today} />
+        <section aria-labelledby="ops-planner" className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="ops-planner" className="text-lg font-semibold">Operations Planner</h2>
+            <Link href={dispatchLink(from, to)} prefetch={false} className="text-sm font-medium text-teal-800 underline">Open dispatch board</Link>
+          </div>
+          {dates.length > 1 ? <RangePlanner dates={dates} reports={reports} today={today} /> : <DailyOperations day={dates[0]} data={report} />}
+        </section>
+      </>}
+    </div>
+  </>;
 }
 
 export default function AdminPage({ searchParams }: { searchParams: Promise<Query> }) {
-  return <Suspense fallback={<Card className="p-4"><p role="status">Loading live operations…</p></Card>}>
+  return <Suspense fallback={<Card className="p-4"><p role="status">Loading operations...</p></Card>}>
     <OperationsPage searchParams={searchParams} />
   </Suspense>;
 }

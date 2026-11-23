@@ -1,4 +1,13 @@
+import { Suspense } from "react";
+import { connection } from "next/server";
+import { activeShuttleRoutes } from "@/lib/booking/route-catalog";
 import { BookingForm } from "./booking-form";
+
+async function BookFormWithRoutes() {
+  await connection();
+  const routes = await activeShuttleRoutes().catch(() => []);
+  return <BookingForm routes={routes} />;
+}
 
 export default function BookPage() {
   return (
@@ -9,7 +18,7 @@ export default function BookPage() {
           <span className="font-semibold text-slate-950">AmanVilla Parking</span>
         </div>
       </header>
-      <BookingForm />
+      <Suspense fallback={<p className="p-5" role="status">Loading booking form?</p>}><BookFormWithRoutes /></Suspense>
     </main>
   );
 }

@@ -1,5 +1,6 @@
-﻿import Link from "next/link";
+import Link from "next/link";
 import type { ReactNode } from "react";
+import { DateTimeFields, TimeSelect } from "@/components/date-time-fields";
 import { Badge, Card, Table } from "@/components/ui";
 import { displayDate, localInputDate } from "@/lib/admin-bookings/model";
 import {
@@ -58,8 +59,8 @@ function ShiftEditor({ driverId, shift }: { driverId: string; shift?: Shift }) {
             {daysOfWeek.map((day, index) => <option key={day} value={index}>{day}</option>)}
           </select>
         </Field>
-        <Field label="Starts (24-hour time)"><input className={input} name="shiftStart" placeholder="08:00" maxLength={8} defaultValue={shiftTime(shift?.start_time)} required /></Field>
-        <Field label="Ends (24-hour time)"><input className={input} name="shiftEnd" placeholder="17:00" maxLength={8} defaultValue={shiftTime(shift?.end_time)} required /></Field>
+        <Field label="Starts (24-hour time)"><TimeSelect className={input} name="shiftStart" defaultValue={shiftTime(shift?.start_time)} required /></Field>
+        <Field label="Ends (24-hour time)"><TimeSelect className={input} name="shiftEnd" defaultValue={shiftTime(shift?.end_time)} allowEndOfDay required /></Field>
         <Field label="Effective from (optional)"><input className={input} name="from" type="date" defaultValue={shift?.effective_from ?? ""} /></Field>
         <Field label="Effective through (optional)"><input className={input} name="to" type="date" defaultValue={shift?.effective_to ?? ""} /></Field>
       </div>
@@ -94,8 +95,8 @@ function BlockEditor({ kind, id, block }: { kind: ResourceKind; id: string; bloc
     <ResourceForm kind={kind} id={id} operation="block" label={block ? "Save period" : "Record period"} reset={!block}>
       <input type="hidden" name="entry" value={block?.id ?? ""} />
       <div className={grid}>
-        <Field label="Starts (MYT)"><input className={input} name="start" type="datetime-local" step={1} defaultValue={localInputDate(block?.unavailable_start_at)} required /></Field>
-        <Field label="Ends (MYT)"><input className={input} name="end" type="datetime-local" step={1} defaultValue={localInputDate(block?.unavailable_end_at)} required /></Field>
+        <DateTimeFields label="Starts (MYT)" className={input} name="start" defaultValue={localInputDate(block?.unavailable_start_at)} required />
+        <DateTimeFields label="Ends (MYT)" className={input} name="end" defaultValue={localInputDate(block?.unavailable_end_at)} required />
       </div>
       <Field label="Reason"><textarea className={input} name="reason" maxLength={500} rows={2} defaultValue={block?.reason ?? ""} required /></Field>
     </ResourceForm>
@@ -136,8 +137,8 @@ export function AvailabilityCheck({ path, start, end, option, attempted, vehicle
       <h2 className="font-semibold">Check availability</h2>
       <form method="get" action={path} className={grid}>
         {vehicle && <input type="hidden" name="vehicle" value={vehicle} />}
-        <Field label="Scheduled start (MYT)"><input className={input} name="start" type="datetime-local" step={1} defaultValue={start} required /></Field>
-        <Field label="Scheduled end (MYT)"><input className={input} name="end" type="datetime-local" step={1} defaultValue={end} required /></Field>
+        <DateTimeFields label="Scheduled start (MYT)" className={input} name="start" defaultValue={start} required />
+        <DateTimeFields label="Scheduled end (MYT)" className={input} name="end" defaultValue={end} required />
         <button className="min-h-10 justify-self-start rounded-lg border border-slate-300 px-4 text-sm font-medium">Check interval</button>
       </form>
       {attempted && (option ? <p role="status"><Badge tone={option.issue ? "amber" : "teal"}>{option.issue ? resourceIssues[option.issue] : "Available for the complete interval"}</Badge></p>

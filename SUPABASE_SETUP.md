@@ -25,6 +25,10 @@ Run the SQL files in filename order:
 11. `supabase/migrations/202611220011_operations_dashboard.sql`
 12. `supabase/migrations/202611220012_driver_portal.sql`
 13. `supabase/migrations/202611220013_driver_portal_access.sql`
+14. `supabase/migrations/202611220014_shuttle_routes.sql`
+15. `supabase/migrations/202611230015_route_based_dispatch.sql`
+16. `supabase/migrations/202611230016_guest_shuttle_flight_numbers.sql`
+17. `supabase/migrations/202611230017_driver_trip_start_end.sql`
 
 You can run each file in the Supabase SQL Editor. Confirm there are no red errors. Do not mark it complete until every statement reports success.
 
@@ -208,7 +212,7 @@ For dispatch integration, use `readDispatchResources` with a complete start and 
 
 ## 15. Enable shuttle dispatch
 
-Apply `202611220010_shuttle_dispatch.sql` and open `/admin/dispatch`. Departure and return jobs originate from booking details. Enter the scheduled pickup and expected end, check availability, and select one driver for each vehicle before saving. Existing unpaired assignments display as partially staffed until corrected. Capacity overrides require a written reason in the booking's audit history. A scheduling conflict always blocks the save.
+After applying the migrations through 015, open `/admin/dispatch`. Departure and return jobs use the requested pickup and route settings from the booking. Check availability and select one driver for each vehicle before saving. Existing unpaired assignments display as partially staffed until corrected. Capacity overrides require a written reason in the booking's audit history. A scheduling conflict always blocks the save.
 
 ## 16. Enable the operations dashboard
 
@@ -216,4 +220,23 @@ Apply `202611220011_operations_dashboard.sql`, then open `/admin` as an admin. L
 
 ## 17. Enable the driver portal
 
-Apply migrations `202611220012_driver_portal.sql` and `202611220013_driver_portal_access.sql`, assign a driver and vehicle pair in Dispatch, then sign in as the linked driver to open `/driver`. Schedules refresh every 30 seconds while visible, on focus, and on demand. Dispatch shows driver problem and delay reports on each job. Drivers update their own assignment, and a shared job completes after every active pair completes. Started trips remain visible and updateable if they run past midnight and their scheduled end. Legacy incomplete pairs need a dispatcher to complete their driver and vehicle assignment before progress can be recorded.
+Apply migrations through `202611230017_driver_trip_start_end.sql`, assign a driver and vehicle pair in Dispatch, then sign in as the linked driver to open `/driver`. Schedules refresh every 30 seconds while visible, on focus, and on demand. Dispatch shows driver problem and delay reports on each job. Drivers use **Start trip** and **End trip** for their own assignments. A shared job completes after every active pair completes. Started trips remain visible and updateable if they run past midnight and their scheduled end. Legacy incomplete pairs need a dispatcher to complete their driver and vehicle assignment before progress can be recorded.
+
+
+## Managed shuttle routes
+
+Apply migration 014 only after the project is reconciled through 013. In the admin sidebar,
+open **Shuttle routes** to add locations or manage each direction separately. The six initial
+pairs use starting travel estimates of 20 minutes for KLIA T1, 25 for KLIA T2, and 10 for ERL
+Salak Tinggi, plus a 10-minute dispatch buffer. Review these values before operational use.
+
+The customer sees an estimated arrival based on travel time. With migration 015, the
+requested pickup is the only time entered for a managed shuttle. Dispatch checks driver and
+vehicle availability from that pickup until the end of the route duration plus the buffer.
+The database calculates the same interval again when assignments are saved.
+
+Existing jobs and assignments keep their stored operational intervals. If a pickup changes
+after assignment, dispatch shows the proposed interval and keeps the existing reservation
+until staff save updated assignments. A legacy job without a saved interval needs an active
+route and requested pickup before it can be assigned. New managed jobs keep their route
+settings even if the route is later edited or disabled.

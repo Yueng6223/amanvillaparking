@@ -1,8 +1,3 @@
-export const datePresets = {
-  today: "Today", tomorrow: "Tomorrow", next7: "Next 7 days", week: "This week", custom: "Custom range",
-} as const;
-export type DatePreset = keyof typeof datePresets;
-
 export function addDays(date: string, count: number) {
   const value = new Date(date + "T00:00:00Z");
   value.setUTCDate(value.getUTCDate() + count);
@@ -14,24 +9,34 @@ export function weekStart(date: string) {
   return addDays(date, -((day + 6) % 7));
 }
 
-export function operationsDates(today: string, preset: DatePreset, options?: { from?: string; to?: string; day?: string; week?: string }) {
-  let from = today;
-  let to = today;
-  if (preset === "tomorrow") from = to = addDays(today, 1);
-  if (preset === "next7") to = addDays(today, 6);
-  if (preset === "week") {
-    from = weekStart(today);
-    to = addDays(from, 6);
-  }
-  if (preset === "custom") {
-    from = options?.from ?? today;
-    to = options?.to ?? from;
-  }
-  const preferredDay = options?.day ?? (today >= from && today <= to ? today : from);
-  const week = weekStart(options?.week ?? preferredDay);
-  const weekEnd = addDays(week, 6);
-  const day = preferredDay < week || preferredDay > weekEnd ? week : preferredDay;
-  return { from, to, week, weekEnd, day };
+export type DashboardView = "day" | "week" | "next7" | "custom";
+const datesPerPage = 14;
+
+export function dashboardDates(today: string, view: DashboardView, selected?: string, through?: string) {
+  const day = selected ?? today;
+  const week = weekStart(day);
+  const from = view === "week" ? week : day;
+  const to = view === "week" ? addDays(week, 6) : view === "next7" ? addDays(day, 6) : view === "custom" ? through ?? day : day;
+  return { day, week, from, to };
+}
+
+export function dashboardPageDates(from: string, to: string, requested: number) {
+  const total = (Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86400000 + 1;
+  const pages = Math.max(1, Math.ceil(total / datesPerPage));
+  const page = Math.max(1, Math.min(requested, pages));
+  const offset = (page - 1) * datesPerPage;
+  const dates = Array.from({ length: Math.max(0, Math.min(datesPerPage, total - offset)) },
+    (_, index) => addDays(from, offset + index));
+  return { dates, page, pages };
+}
+
+export function dashboardHref(view: DashboardView, date?: string, to?: string, page = 1) {
+  const query = new URLSearchParams();
+  if (view !== "day") query.set("view", view);
+  if (date) query.set(view === "custom" ? "from" : "date", date);
+  if (view === "custom" && to) query.set("to", to);
+  if (page > 1) query.set("page", String(page));
+  return query.size ? "/admin?" + query.toString() : "/admin";
 }
 
 export function driverWindow(start: string, end: string) {

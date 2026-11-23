@@ -1,33 +1,44 @@
-﻿import Link from "next/link";
-import { Badge, Card, PageHeader, Table } from "@/components/ui";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import Link from "next/link";
+import { Suspense } from "react";
+import { Card, PageHeader } from "@/components/ui";
 import { isUuid } from "@/lib/admin-bookings/input";
 import { displayDate } from "@/lib/admin-bookings/model";
 import { requirePageRole } from "@/lib/auth/authorize";
-import { dayLabel, isCalendarDate, malaysiaDate } from "@/lib/parking/calendar";
+import { dispatchAvailability } from "@/lib/dispatch/availability";
+import { isOpenTrip, readDispatchBoard, readTripReports, tripNeedsAttention } from "@/lib/dispatch/board";
 import { dispatchFilters, type DispatchJob } from "@/lib/dispatch/model";
+import { addDays, weekStart } from "@/lib/operations/dates";
+import type { OperationsDashboard } from "@/lib/operations/model";
+import { dayLabel, isCalendarDate, malaysiaDate } from "@/lib/parking/calendar";
 import { resourceIssues } from "@/lib/resources/model";
+import { CustomRange } from "../operations/custom-range";
+import { AssignmentToast } from "./assignment-toast";
+import { DriverTimeline } from "./driver-timeline";
 import { DispatchEditor } from "./editor";
+import { StaffingBadge, TripList } from "./trip-list";
 
 type Query = Record<string, string | string[] | undefined>;
 const path = "/admin/dispatch";
-const input = "mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm";
-const navButton = "rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50";
+const button = "inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border px-3 py-2 text-sm font-medium";
+const navButton = button + " border-slate-300 bg-white hover:bg-slate-50";
+const selectedButton = button + " border-teal-800 bg-teal-800 text-white hover:bg-teal-900";
+const shortDate = new Intl.DateTimeFormat("en-MY", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const pageSize = 40;
 
 function value(query: Query, key: string) {
   return typeof query[key] === "string" ? query[key].trim() : "";
 }
 
-function shiftDate(date: string, delta: number) {
-  const value = new Date(date + "T00:00:00Z");
-  value.setUTCDate(value.getUTCDate() + delta);
-  const formatted = value.toISOString().slice(0, 10);
-  return isCalendarDate(formatted) ? formatted : null;
-}
-
-function StaffingBadge({ job }: { job: DispatchJob }) {
-  if (job.conflicts) return <Badge tone="red">Conflicts</Badge>;
-  if (job.fully_staffed) return <Badge tone="teal">Fully Staffed</Badge>;
-  return job.assignment_count ? <Badge tone="amber">Partially Staffed</Badge> : <Badge>Unassigned</Badge>;
+function filtersMatch(job: DispatchJob, filter: string) {
+  switch (filter) {
+    case "assigned": return job.assignment_count > 0;
+    case "unassigned": return job.assignment_count === 0;
+    case "partial": return job.assignment_count > 0 && (!job.fully_staffed || job.conflicts);
+    case "full": return job.fully_staffed && !job.conflicts;
+    case "conflicts": return job.conflicts;
+    default: return true;
+  }
 }
 
 function JobOverview({ job }: { job: DispatchJob }) {
@@ -74,95 +85,196 @@ function JobOverview({ job }: { job: DispatchJob }) {
   );
 }
 
-export default async function DispatchPage({ searchParams }: { searchParams: Promise<Query> }) {
+function WeekOverview({ from, reports, href }: {
+  from: string; reports: Record<string, OperationsDashboard>; href: (day: string) => string;
+}) {
+  const dates = Array.from({ length: 7 }, (_, index) => addDays(from, index));
+  return <Card className="overflow-hidden">
+    <h3 className="border-b border-slate-200 px-4 py-2 text-sm font-semibold">Week overview</h3>
+    <ul className="grid grid-cols-2 divide-y divide-slate-200 sm:grid-cols-4 xl:grid-cols-7 xl:divide-y-0 xl:divide-x">
+      {dates.map(date => {
+        const report = reports[weekStart(date)];
+        const counts = report?.week?.find(row => row.day === date);
+        const dayStart = Date.parse(date + "T00:00:00+08:00");
+        const dayEnd = Date.parse(addDays(date, 1) + "T00:00:00+08:00");
+        const assigned = new Set(report?.timeline?.filter(entry =>
+          Date.parse(entry.starts) < dayEnd && Date.parse(entry.ends) > dayStart).map(entry => entry.job_id)).size;
+        return <li key={date} className="min-w-0">
+          <Link href={href(date)} prefetch={false} className="block h-full space-y-1 px-3 py-2 text-sm hover:bg-slate-50">
+            <p className="font-semibold text-teal-800 underline">{shortDate.format(new Date(date + "T00:00:00Z"))}</p>
+            {counts ? <div className="space-y-1 text-xs text-slate-700">
+              <p>{counts.jobs} {counts.jobs === 1 ? "trip" : "trips"}</p>
+              <p className={counts.understaffed ? "font-semibold text-amber-900" : ""}>{counts.understaffed} {counts.understaffed === 1 ? "trip pending" : "trips pending"}</p>
+              <p>{assigned} {assigned === 1 ? "trip assigned" : "trips assigned"}</p>
+            </div> : <p className="text-xs text-slate-600">Counts unavailable</p>}
+          </Link>
+        </li>;
+      })}
+    </ul>
+  </Card>;
+}
+
+async function DispatchPageContent({ searchParams }: { searchParams: Promise<Query> }) {
   const client = await requirePageRole("admin");
   const query = await searchParams;
-  const today = malaysiaDate(new Date());
-  const view = ["day", "week", "range"].includes(value(query, "view")) ? value(query, "view") : "day";
+  const requestTime = new Date();
+  const now = requestTime.getTime();
+  const today = malaysiaDate(requestTime);
+  const tomorrow = addDays(today, 1);
+  const rawView = value(query, "view");
   const fromInput = value(query, "from");
   const toInput = value(query, "to");
-  const from = isCalendarDate(fromInput) ? fromInput : today;
-  const to = view === "day" ? from : view === "week" ? shiftDate(from, 6) ?? from : isCalendarDate(toInput) ? toInput : from;
+  const view = rawView === "week" || rawView === "range" ? rawView
+    : !rawView && isCalendarDate(fromInput) && isCalendarDate(toInput) && toInput !== fromInput ? "range" : "day";
+  const from = isCalendarDate(fromInput) ? fromInput : view === "week" ? weekStart(today) : today;
+  const weekLast = addDays(from, 6);
+  const to = view === "week" && isCalendarDate(weekLast) ? weekLast : view === "range" && isCalendarDate(toInput) ? toInput : from;
   const rawFilter = value(query, "filter");
   const filter = Object.hasOwn(dispatchFilters, rawFilter) ? rawFilter : "";
   const rawPage = value(query, "page");
-  const page = /^\d{1,7}$/.test(rawPage) ? Math.max(1, Math.min(1000000, Number(rawPage))) : 1;
+  const requestedPage = /^\d{1,7}$/.test(rawPage) ? Math.max(1, Number(rawPage)) : 1;
   const rawJob = value(query, "job");
   const selected = isUuid(rawJob) ? rawJob : null;
-  const [board, record] = await Promise.all([
-    from <= to ? client.rpc("admin_dispatch_board", { p_from: from, p_to: to, p_filter: filter || null, p_page: page }) : null,
-    selected ? client.rpc("admin_dispatch_job", { p_job: selected }) : null,
-  ]);
-  const data = board?.data as { total: number; jobs: DispatchJob[] } | null | undefined;
-  const job = record?.data as DispatchJob | null | undefined;
-  const lastPage = Math.max(1, Math.ceil((data?.total ?? 0) / 40));
+  const week = weekStart(from);
+  const weeks = view === "week" && weekStart(to) !== week ? [week, weekStart(to)] : [week];
 
-  function href(overrides: Record<string, string>) {
-    const filters = new URLSearchParams({ view, from, to, filter, ...overrides });
+  const [board, selectedTrip, planning] = await Promise.all([
+    from <= to ? readDispatchBoard(client, from, to).then(async jobs => ({
+      jobs, ...(await readTripReports(client, jobs ?? [])),
+    })) : null,
+    selected ? client.rpc("admin_dispatch_job", { p_job: selected }).then(async record => {
+      const job = record.error ? null : record.data as DispatchJob | null;
+      return { job, initial: job?.editable ? await dispatchAvailability(client, job) : null };
+    }) : null,
+    Promise.all(weeks.map(week => client.rpc("admin_operations_dashboard", {
+      p_from: week, p_to: addDays(week, 6), p_week: week, p_day: week, p_driver_start: null, p_driver_end: null,
+    }))),
+  ]);
+  const { jobs, reports, failed } = board ?? { jobs: null, reports: new Map(), failed: false };
+  const { job, initial } = selectedTrip ?? { job: null, initial: null };
+
+  const weekly = Object.fromEntries(planning.flatMap((result, index) =>
+    result.data && !result.error ? [[weeks[index], result.data as OperationsDashboard]] : []));
+  const matching = (jobs ?? []).filter(job => filtersMatch(job, filter));
+  const needsAttention = (job: DispatchJob) => tripNeedsAttention(job, reports.get(job.id), now);
+  const ordered = [...matching.filter(needsAttention), ...matching.filter(job => !needsAttention(job) && isOpenTrip(job)),
+    ...matching.filter(job => !isOpenTrip(job))];
+  const lastPage = Math.max(1, Math.ceil(ordered.length / pageSize));
+  const page = Math.min(requestedPage, lastPage);
+  const rows = ordered.slice((page - 1) * pageSize, page * pageSize);
+  const actionRows = rows.filter(needsAttention);
+  const upcomingRows = rows.filter(job => !needsAttention(job) && isOpenTrip(job));
+  const closedRows = rows.filter(job => !isOpenTrip(job));
+
+  function href(overrides: Record<string, string> = {}) {
+    const filters = new URLSearchParams({ view, from, to: view === "range" ? to : "", filter, ...overrides });
     for (const [name, text] of [...filters.entries()]) if (!text) filters.delete(name);
     return path + "?" + filters.toString();
   }
+  const jobHref = (id: string) => href({ job: id, page: page > 1 ? String(page) : "" }) + "#dispatch-editor";
+  const previous = addDays(from, -7);
+  const next = addDays(from, 7);
+  const presets = [
+    { label: "Today", href: href({ view: "day", from: today, to: "" }), selected: view === "day" && from === today },
+    { label: "Tomorrow", href: href({ view: "day", from: tomorrow, to: "" }), selected: view === "day" && from === tomorrow },
+    { label: "Week", href: href({ view: "week", from: week, to: "" }), selected: view === "week" },
+  ];
+
+  const inline = job ? rows.some(row => row.id === job.id) : false;
+  const panel = job ? <section id="dispatch-editor" className="scroll-mt-6" aria-label="Selected trip">
+    <Card className="space-y-4 border-teal-200 p-4 sm:p-5">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-sm font-semibold capitalize text-teal-800">{job.kind} shuttle</p>
+        <Link href={href({ page: page > 1 ? String(page) : "" }) + (inline ? "#trip-" + job.id : "")}
+          className="text-sm text-teal-800 underline" prefetch={false}>Close job</Link>
+      </div>
+      <JobOverview job={job} />
+      {job.editable && initial ? <DispatchEditor job={job} initial={initial} key={job.id + ":" + job.version}
+        savedHref={href({ page: page > 1 ? String(page) : "", notice: "assignment-saved" })} />
+        : <p className="text-sm text-slate-600">This trip is read-only in its current status.</p>}
+    </Card>
+  </section> : null;
+  const expanded = job && inline ? { id: job.id, content: panel } : undefined;
 
   return (
     <>
-      <PageHeader title="Shuttle dispatch" description="Schedule shuttle jobs and assign drivers and vehicles. Times shown in Malaysia time." />
-      <div className="space-y-4">
-        <Card className="space-y-3 p-4 sm:p-5">
-          <nav aria-label="Dispatch views" className="flex flex-wrap gap-2">
-            <Link className={navButton} aria-current={view === "day" ? "page" : undefined} href={href({ view: "day" })}>Daily</Link>
-            <Link className={navButton} aria-current={view === "week" ? "page" : undefined} href={href({ view: "week" })}>Weekly</Link>
-            <Link className={navButton} href={href({ from: today, to: today })}>Today</Link>
-          </nav>
-          <form action={path} method="get" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <input name="view" type="hidden" value="range" />
-            <label className="text-sm font-medium">From<input name="from" type="date" className={input} defaultValue={from} required /></label>
-            <label className="text-sm font-medium">Through<input name="to" type="date" className={input} defaultValue={to} required /></label>
-            <label className="text-sm font-medium">Staffing
-              <select name="filter" className={input} defaultValue={filter}>
-                <option value="">All</option>
-                {Object.entries(dispatchFilters).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-              </select>
-            </label>
-            <div className="flex items-end"><button className={navButton}>Apply range and filters</button></div>
-          </form>
+      {!selected && query.notice === "assignment-saved" && <AssignmentToast />}
+      <PageHeader title="Shuttle dispatch" description="Assign drivers and vehicles. All times are in Malaysia time." />
+      <div className="space-y-5">
+        <Card className="space-y-3 p-3 sm:p-4">
+          <CustomRange key={view + ":" + from + ":" + to} selected={view === "range"} from={from} to={to}
+            button={navButton} activeButton={selectedButton} action={path} navLabel="Dispatch views" fields={{ view: "range", filter }}>
+            {presets.map(item => <Link key={item.label} href={item.href} prefetch={false}
+              aria-current={item.selected ? "page" : undefined} className={item.selected ? selectedButton : navButton}>{item.label}</Link>)}
+          </CustomRange>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-semibold text-slate-800">{dayLabel(from)}{to !== from && " to " + dayLabel(to)}</p>
+            {view === "week" && <nav aria-label="Dispatch weeks" className="flex flex-wrap gap-2">
+              {isCalendarDate(previous) && <Link className={navButton} href={href({ from: previous })} prefetch={false}>
+                <ChevronLeft className="size-4" aria-hidden="true" />Previous week
+              </Link>}
+              {isCalendarDate(next) && <Link className={navButton} href={href({ from: next })} prefetch={false}>
+                Next week<ChevronRight className="size-4" aria-hidden="true" />
+              </Link>}
+            </nav>}
+          </div>
+          {filter && <Link href={href({ filter: "" })} className="text-sm text-teal-800 underline" prefetch={false}>Show all trips</Link>}
         </Card>
 
-        {job && <section id="dispatch-editor" className="scroll-mt-6">
-          <Card className="space-y-4 p-4 sm:p-5">
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-sm font-semibold capitalize text-teal-800">{job.kind} shuttle</p>
-              <Link href={href({ page: String(page) })} className="text-sm text-teal-800 underline">Close job</Link>
-            </div>
-            <JobOverview job={job} />
-            {job.editable ? <DispatchEditor job={job} key={job.id + ":" + job.version} />
-              : <p className="text-sm text-slate-600">This job is read-only in its current status.</p>}
-          </Card>
+        {jobs && <section aria-labelledby="dispatch-summary" className="space-y-2">
+          <h2 id="dispatch-summary" className="text-lg font-semibold">Summary</h2>
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+            {[
+              { label: "Total shuttle jobs", count: jobs.length },
+              { label: "Unassigned or understaffed", count: jobs.filter(job => isOpenTrip(job) && !job.fully_staffed).length },
+              { label: "Fully assigned", count: jobs.filter(job => job.fully_staffed && !job.conflicts && job.status !== "cancelled").length },
+            ].map(metric => <Card key={metric.label} className="min-w-0 p-2.5 sm:p-4">
+              <p className="text-xs font-medium text-slate-700 sm:text-sm">{metric.label}</p>
+              <p className="mt-1 text-xl font-semibold tabular-nums sm:text-2xl">{metric.count}</p>
+            </Card>)}
+          </div>
+          {view === "week" && <WeekOverview from={from} reports={weekly} href={day => href({ view: "day", from: day })} />}
         </section>}
+
         {selected && !job && <p role="alert">This shuttle job could not be loaded.</p>}
 
-        <Card>
-          <h2 className="px-4 py-3 font-semibold">{dayLabel(from)}{to !== from && " to " + dayLabel(to)}</h2>
-          {from > to ? <p className="p-4" role="alert">Choose an end date on or after the start date.</p>
-          : !data ? <p className="p-4" role="alert">Dispatch jobs could not be loaded. Refresh to try again.</p>
-          : data.jobs.length === 0 ? <p className="p-4 text-sm text-slate-600">No jobs match this range and filter.</p>
-          : <Table headers={["Booking / Customer", "Route", "Pickup / End", "Demand", "Staffing"]} rows={data.jobs.map(item => [
-            <div key="booking"><Link className="font-semibold text-teal-800 underline" href={href({ job: item.id, page: String(page) }) + "#dispatch-editor"}>{item.reference ?? "Open job"}</Link>
-              <p>{item.customer ?? "—"}</p></div>,
-            <div key="route"><p>{item.pickup_location} to {item.destination}</p><p className="capitalize text-xs text-slate-500">{item.kind} · {item.status.replaceAll("_", " ")}{item.flight && " · " + item.flight}</p></div>,
-            <div key="time"><p>{item.scheduled_pickup_at ? displayDate(item.scheduled_pickup_at) : item.requested_pickup_at ? "Requested " + displayDate(item.requested_pickup_at) : "Unscheduled"}</p>
-              {item.expected_end_at && <p>End {displayDate(item.expected_end_at)}</p>}</div>,
-            <div key="demand"><p>{item.passengers} passengers</p><p>{item.suitcases} large suitcases</p></div>,
-            <div key="staff"><StaffingBadge job={item} /><p className="mt-1 text-xs text-slate-600">{item.pair_count} paired · {item.seats} seats · {item.luggage} suitcases</p></div>,
-          ])} />}
-          {data && <nav aria-label="Dispatch pages" className="flex items-center justify-between gap-3 border-t p-4 text-sm">
-            <p>{data.total} {data.total === 1 ? "job" : "jobs"} · Page {page} of {lastPage}</p>
-            <div className="flex gap-4">
-              {page > 1 && <Link href={href({ page: String(Math.min(page - 1, lastPage)) })} className="text-teal-800 underline">Previous</Link>}
-              {page < lastPage && <Link href={href({ page: String(page + 1) })} className="text-teal-800 underline">Next</Link>}
-            </div>
+        {from > to ? <p className="text-sm text-red-800" role="alert">Choose an end date on or after the start date.</p>
+          : !jobs ? <p className="text-sm text-red-800" role="alert">Dispatch jobs could not be loaded. Refresh to try again.</p> : <>
+          <section aria-labelledby="dispatch-attention" className="space-y-2">
+            <h2 id="dispatch-attention" className="text-lg font-semibold">Trips requiring action</h2>
+            {failed && <p role="alert" className="text-sm text-amber-900">Some driver reports could not be loaded.</p>}
+            <TripList jobs={actionRows} reports={reports} now={now} jobHref={jobHref} expanded={expanded}
+              empty={lastPage > 1 ? "No trips requiring action on this page." : "No trips requiring action."} />
+          </section>
+          <section aria-labelledby="dispatch-upcoming" className="space-y-2">
+            <h2 id="dispatch-upcoming" className="text-lg font-semibold">Upcoming trips</h2>
+            <TripList jobs={upcomingRows} reports={reports} now={now} jobHref={jobHref} expanded={expanded}
+              empty={lastPage > 1 ? "No upcoming trips on this page." : "No upcoming trips."} />
+            {!!closedRows.length && <details className="space-y-2" open={closedRows.some(row => row.id === expanded?.id) || undefined}>
+              <summary className="w-fit cursor-pointer text-sm font-medium text-teal-800 underline">Completed and cancelled trips ({closedRows.length})</summary>
+              <TripList jobs={closedRows} reports={reports} now={now} jobHref={jobHref} expanded={expanded} empty="" />
+            </details>}
+          </section>
+          {lastPage > 1 && <nav aria-label="Dispatch pages" className="flex flex-wrap items-center justify-end gap-2 text-sm">
+            <span>Page {page} of {lastPage}</span>
+            {page > 1 && <Link className={navButton} href={href({ page: String(page - 1) })} prefetch={false}>Previous page</Link>}
+            {page < lastPage && <Link className={navButton} href={href({ page: String(page + 1) })} prefetch={false}>Next page</Link>}
           </nav>}
-        </Card>
+        </>}
+
+        {!inline && panel}
+        <details className="min-w-0 space-y-2" id="driver-planning">
+          <summary className="w-fit cursor-pointer text-sm font-semibold text-teal-800 underline">Driver Schedule</summary>
+          {weekly[week] ? <DriverTimeline entries={weekly[week].timeline ?? []} days={weekly[week].week ?? []} />
+            : <p role="alert" className="text-sm text-slate-600">Driver schedule could not be loaded.</p>}
+        </details>
       </div>
     </>
   );
+}
+
+export default function DispatchPage({ searchParams }: { searchParams: Promise<Query> }) {
+  return <Suspense fallback={<p role="status">Loading dispatch...</p>}>
+    <DispatchPageContent searchParams={searchParams} />
+  </Suspense>;
 }

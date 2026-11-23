@@ -1,8 +1,11 @@
 "use client";
 
 import { startTransition, useActionState, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { DateTimeFields } from "@/components/date-time-fields";
 import { Card } from "@/components/ui";
 import { localInputDate, operationLabels, type BookingDetail, type BookingJob, type Direction, type Operation } from "@/lib/admin-bookings/model";
+import type { ShuttleRoute } from "@/lib/booking/routes";
+import { maxSpaces } from "@/lib/booking/validation";
 import { changeBooking, saveBooking } from "./actions";
 
 const input = "mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
@@ -19,8 +22,14 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return <Card className="space-y-4 p-4 sm:p-5"><h2 className="font-semibold">{title}</h2>{children}</Card>;
 }
 
-function ShuttleEdit({ job, direction, detail }: { job?: BookingJob; direction: Direction; detail?: EditDetail }) {
+function ShuttleEdit({ job, direction, detail, routes }: { job?: BookingJob; direction: Direction; detail?: EditDetail; routes: ShuttleRoute[] }) {
   const [enabled, setEnabled] = useState(!!job && job.status !== "cancelled");
+  const [origin, setOrigin] = useState(job?.pickup_location ?? "");
+  const [destination, setDestination] = useState(job?.destination ?? "");
+  const pairs = routes.map(route => ({ origin: route.origin.name, destination: route.destination.name }));
+  if (job?.pickup_location && job.destination) pairs.push({ origin: job.pickup_location, destination: job.destination });
+  const origins = [...new Set(pairs.map(pair => pair.origin))].sort();
+  const destinations = [...new Set(pairs.filter(pair => pair.origin === origin).map(pair => pair.destination))].sort();
   const prefix = direction + ".";
   const closed = job?.status === "in_transit" || job?.status === "completed";
   return (
@@ -28,19 +37,44 @@ function ShuttleEdit({ job, direction, detail }: { job?: BookingJob; direction: 
       <input type="hidden" name={prefix + "version"} value={job?.updated_at ?? ""} />
       {closed ? <p className="text-sm text-slate-600">This shuttle is {job.status.replaceAll("_", " ")}. Its operational record is protected.</p> : (
         <>
-          <label className="flex items-center gap-2 text-sm font-medium">
-            <input type="checkbox" name={prefix + "enabled"} checked={enabled} onChange={event => setEnabled(event.target.checked)} /> Shuttle required
-          </label>
+          {detail ? (
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input type="checkbox" name={prefix + "enabled"} checked={enabled} onChange={event => setEnabled(event.target.checked)} /> Shuttle required
+            </label>
+          ) : (
+            <fieldset>
+              <legend className="text-sm font-medium">Shuttle required?</legend>
+              <div className="mt-2 flex gap-5">
+                <label className="flex items-center gap-2"><input type="radio" name={prefix + "enabled"} value="off" checked={!enabled} onChange={() => setEnabled(false)} /> No</label>
+                <label className="flex items-center gap-2"><input type="radio" name={prefix + "enabled"} value="on" checked={enabled} onChange={() => setEnabled(true)} /> Yes</label>
+              </div>
+            </fieldset>
+          )}
           {enabled && <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Pickup location"><input className={input} name={prefix + "origin"} defaultValue={job?.pickup_location ?? (direction === "departure" ? "AmanVilla Parking" : "")} required maxLength={120} /></Field>
-            <Field label="Destination"><input className={input} name={prefix + "destination"} defaultValue={job?.destination ?? (direction === "return" ? "AmanVilla Parking" : "")} required maxLength={120} /></Field>
-            <Field label="Requested pickup"><input className={input} name={prefix + "requested"} type="datetime-local" step={1} defaultValue={localInputDate(job?.requested_pickup_at)} /></Field>
-            <Field label="Scheduled pickup"><input className={input} name={prefix + "scheduled"} type="datetime-local" step={1} defaultValue={job?.status === "cancelled" ? "" : localInputDate(job?.scheduled_pickup_at)} /></Field>
-            <Field label="Scheduled end"><input className={input} name={prefix + "expectedEnd"} type="datetime-local" step={1} defaultValue={job?.status === "cancelled" ? "" : localInputDate(job?.expected_end_at)} /></Field>
+            {job?.route_id && <>
+              <input type="hidden" name={prefix + "origin"} value={origin} />
+              <input type="hidden" name={prefix + "destination"} value={destination} />
+            </>}
+            <Field label="Origin">
+              <select className={input} name={prefix + "origin"} value={origin} disabled={!!job?.route_id}
+                required onChange={event => { setOrigin(event.target.value); setDestination(""); }}>
+                <option value="">Select a location</option>
+                {origins.map(name => <option key={name}>{name}</option>)}
+              </select>
+            </Field>
+            <Field label="Destination">
+              <select className={input} name={prefix + "destination"} value={destination} disabled={!!job?.route_id}
+                required onChange={event => setDestination(event.target.value)}>
+                <option value="">Select a location</option>
+                {destinations.map(name => <option key={name}>{name}</option>)}
+              </select>
+            </Field>
+            <DateTimeFields label="Requested pickup" name={prefix + "requested"} className={input} required={!job || !!job.route_id}
+              defaultValue={localInputDate(job?.requested_pickup_at)} />
             <Field label="Passengers"><input className={input} name={prefix + "passengers"} type="number" min={1} max={100} defaultValue={job?.requested_passengers ?? detail?.booking.passenger_count ?? 1} required /></Field>
             <Field label="Large suitcases"><input className={input} name={prefix + "suitcases"} type="number" min={0} max={100} defaultValue={job?.requested_large_suitcases ?? detail?.booking.large_suitcase_count ?? 0} required /></Field>
-            <Field label="Flight number"><input className={input} name={prefix + "flight"} maxLength={20} defaultValue={job?.flight_number ?? ""} /></Field>
-            <Field label="Notes"><textarea className={input} name={prefix + "notes"} maxLength={1000} defaultValue={job?.notes ?? ""} /></Field>
+            <Field label="Flight number (optional)"><input className={input} name={prefix + "flight"} maxLength={20} defaultValue={job?.flight_number ?? ""} /></Field>
+            <Field label="Additional notes (optional)"><textarea className={input} name={prefix + "notes"} maxLength={1000} defaultValue={job?.notes ?? ""} /></Field>
           </div>}
         </>
       )}
@@ -48,7 +82,7 @@ function ShuttleEdit({ job, direction, detail }: { job?: BookingJob; direction: 
   );
 }
 
-export function BookingEditor({ detail }: { detail?: EditDetail }) {
+export function BookingEditor({ detail, routes }: { detail?: EditDetail; routes: ShuttleRoute[] }) {
   const booking = detail?.booking;
   const [error, dispatch, pending] = useActionState(saveBooking.bind(null, booking?.id ?? null, booking?.updated_at ?? null), "");
   const dialog = useRef<HTMLDialogElement>(null);
@@ -57,6 +91,11 @@ export function BookingEditor({ detail }: { detail?: EditDetail }) {
   const [vehicles, setVehicles] = useState(() => detail?.vehicles.length
     ? detail.vehicles.map(v => ({ key: v.id, id: v.id, plate: v.registration_number, model: v.model ?? "" }))
     : [{ key: "initial", id: "", plate: "", model: "" }]);
+
+  function resizeVehicles(count: number) {
+    setVehicles(current => Array.from({ length: count }, (_, index) =>
+      current[index] ?? { key: "new-" + index, id: "", plate: "", model: "" }));
+  }
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -78,29 +117,34 @@ export function BookingEditor({ detail }: { detail?: EditDetail }) {
               <Field label="Email (optional)"><input name="email" type="email" maxLength={254} defaultValue={booking?.customer_email ?? ""} className={input} /></Field>
             </div>
           </Section>
-          <Section title="Parking and vehicles">
-            <div className="grid gap-4 sm:grid-cols-3">
-              <Field label="Check-in"><input name="start" type="datetime-local" step={1} required defaultValue={localInputDate(booking?.parking_start_at)} className={input} /></Field>
-              <Field label="Check-out"><input name="end" type="datetime-local" step={1} required defaultValue={localInputDate(booking?.parking_end_at)} className={input} /></Field>
+          <Section title="Parking reservation">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <DateTimeFields label="Check-in" name="start" className={input} required defaultValue={localInputDate(booking?.parking_start_at)} />
+              <DateTimeFields label="Check-out" name="end" className={input} required defaultValue={localInputDate(booking?.parking_end_at)} />
               <Field label="Parking type"><select name="type" defaultValue={booking?.parking_type ?? "covered"} className={input}><option value="covered">Covered</option><option value="uncovered">Uncovered</option></select></Field>
+              {!booking && <Field label="Parking spaces">
+                <select name="spaces" value={vehicles.length} onChange={event => resizeVehicles(Number(event.target.value))} className={input}>
+                  {Array.from({ length: maxSpaces }, (_, index) => <option key={index + 1}>{index + 1}</option>)}
+                </select>
+              </Field>}
             </div>
             {vehicles.map((vehicle, index) => (
               <fieldset key={vehicle.key} className="rounded-lg border border-slate-200 p-3">
                 <input type="hidden" name="vehicleId" value={vehicle.id} />
                 <legend className="px-1 text-sm font-medium">Vehicle {index + 1}</legend>
-                <div className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]">
-                  <Field label="Plate"><input name="plate" defaultValue={vehicle.plate} required maxLength={20} className={input} /></Field>
-                  <Field label="Model"><input name="model" defaultValue={vehicle.model} maxLength={80} className={input} /></Field>
-                  <button type="button" className={secondary} disabled={vehicles.length <= 1} onClick={() => setVehicles(vehicles.filter(item => item.key !== vehicle.key))}>Remove</button>
+                <div className={booking ? "grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]" : "grid gap-4 sm:grid-cols-2"}>
+                  <Field label="Plate number"><input name="plate" defaultValue={vehicle.plate} required maxLength={20} className={input} /></Field>
+                  <Field label="Vehicle model"><input name="model" defaultValue={vehicle.model} required={!booking} maxLength={80} className={input} /></Field>
+                  {booking && <button type="button" className={secondary} disabled={vehicles.length <= 1} onClick={() => setVehicles(vehicles.filter(item => item.key !== vehicle.key))}>Remove</button>}
                 </div>
               </fieldset>
             ))}
-            <button type="button" className={secondary} disabled={vehicles.length >= 100} onClick={() => {
+            {booking && <button type="button" className={secondary} disabled={vehicles.length >= 100} onClick={() => {
               setVehicles([...vehicles, { key: "new-" + nextVehicle.current++, id: "", plate: "", model: "" }]);
-            }}>Add vehicle</button>
+            }}>Add vehicle</button>}
           </Section>
-          <ShuttleEdit direction="departure" job={detail?.jobs.find(job => job.job_type === "departure")} detail={detail} />
-          <ShuttleEdit direction="return" job={detail?.jobs.find(job => job.job_type === "return")} detail={detail} />
+          <ShuttleEdit direction="departure" job={detail?.jobs.find(job => job.job_type === "departure")} detail={detail} routes={routes} />
+          <ShuttleEdit direction="return" job={detail?.jobs.find(job => job.job_type === "return")} detail={detail} routes={routes} />
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           <button className={primary}>{pending ? "Saving..." : booking ? "Save changes" : "Create pending booking"}</button>
         </fieldset>

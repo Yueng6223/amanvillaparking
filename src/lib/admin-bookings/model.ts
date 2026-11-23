@@ -1,4 +1,4 @@
-﻿import { financialLabels } from "@/lib/payments/model";
+import { financialLabels } from "@/lib/payments/model";
 import type { BookingStatus, ParkingType, ShuttleJobStatus } from "@/types/database";
 import type { ResourceIssue } from "@/lib/resources/model";
 
@@ -80,6 +80,7 @@ export type BookingJob = {
   requested_pickup_at: string | null;
   scheduled_pickup_at: string | null;
   expected_end_at: string | null;
+  route_id?: string | null;
   pickup_location: string;
   destination: string;
   requested_passengers: number | null;

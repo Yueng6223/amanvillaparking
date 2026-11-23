@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { BarChart3, CalendarCheck, CarFront, ChevronLeft, Menu, Settings, Truck, Users, WalletCards, X } from "lucide-react";
+import { BarChart3, CalendarCheck, CarFront, ChevronLeft, Menu, Route, Settings, Truck, Users, WalletCards, X } from "lucide-react";
 import { cn } from "./ui";
 
 const links = [
@@ -11,6 +11,7 @@ const links = [
   { href: "/admin/bookings", label: "Bookings", icon: CalendarCheck },
   { href: "/admin/parking", label: "Parking", icon: CarFront },
   { href: "/admin/dispatch", label: "Dispatch", icon: Truck },
+  { href: "/admin/routes", label: "Shuttle routes", icon: Route },
   { href: "/admin/drivers", label: "Drivers", icon: Users },
   { href: "/admin/vehicles", label: "Vehicles", icon: CarFront },
   { href: "/admin/payments", label: "Payments", icon: WalletCards },

@@ -18,6 +18,8 @@ export type DispatchJob = {
   scheduled_pickup_at: string | null; expected_end_at: string | null; flight: string | null; notes: string | null;
   passengers: number; suitcases: number; seats: number; luggage: number; pair_count: number; assignment_count: number;
   fully_staffed: boolean; conflicts: boolean; assignment_conflict: string | null; editable: boolean; pairs: DispatchPair[];
+  dispatch_start?: string | null;
+  dispatch_end?: string | null;
   issues?: { id: string; kind: "delay" | "problem"; description: string; created_at: string; driver: string | null }[];
 };
 

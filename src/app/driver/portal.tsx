@@ -1,29 +1,29 @@
-﻿"use client";
+"use client";
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useTransition, type FormEvent } from "react";
 import { Badge, Card } from "@/components/ui";
-import { contactLinks, progressLabels, progressNext, tripsInWindow, type DriverJob, type DriverSchedule, type ScheduleView } from "@/lib/driver/model";
+import { driverCopy, type DriverLanguage } from "@/lib/driver/copy";
+import { contactLinks, progressNext, tripsInWindow, type DriverJob, type DriverSchedule, type ScheduleView } from "@/lib/driver/model";
 import { saveTripUpdate } from "./actions";
 
-const dateTime = new Intl.DateTimeFormat("en-MY", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kuala_Lumpur" });
+const timeZone = "Asia/Kuala_Lumpur";
+const dates = {
+  en: new Intl.DateTimeFormat("en-MY", { dateStyle: "medium", timeZone }),
+  ms: new Intl.DateTimeFormat("ms-MY", { dateStyle: "medium", timeZone }),
+};
+const time = new Intl.DateTimeFormat("en-MY", { hour: "numeric", minute: "2-digit", hour12: true, timeZone });
 const primary = "min-h-12 w-full rounded-lg bg-teal-700 px-4 py-3 text-sm font-semibold text-white disabled:opacity-60";
 const secondary = "min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold disabled:opacity-60";
-const tabs: { key: ScheduleView; label: string }[] = [
-  { key: "today", label: "Today" }, { key: "tomorrow", label: "Tomorrow" }, { key: "week", label: "Next 7 days" },
-];
+const tabs = ["today", "tomorrow", "week"] as const;
 
-const notice = {
-  reassigned: { title: "Assignment changed", text: "You are no longer assigned to this trip. Check the refreshed schedule for your next job." },
-  cancelled: { title: "Trip cancelled", text: "Dispatch cancelled this trip." },
-  unavailable: { title: "Assignment needs review", text: "Contact dispatch to confirm your driver or vehicle assignment before proceeding." },
-} as const;
-
-function dateLabel(timestamp: string) {
-  return dateTime.format(new Date(timestamp));
+function dateTimeLabel(timestamp: string, language: DriverLanguage) {
+  const date = new Date(timestamp);
+  return dates[language].format(date) + ", " + time.format(date).toUpperCase();
 }
 
-function TripActions({ job, refresh }: { job: DriverJob; refresh: () => Promise<void> }) {
+function TripActions({ job, refresh, language }: { job: DriverJob; refresh: () => Promise<void>; language: DriverLanguage }) {
+  const t = driverCopy[language];
   const next = progressNext[job.progress];
   const [pending, run] = useTransition();
   const [message, setMessage] = useState<{ error?: string; message?: string }>({});
@@ -32,6 +32,7 @@ function TripActions({ job, refresh }: { job: DriverJob; refresh: () => Promise<
   function submit(form: FormData) {
     if (pending) return;
     setMessage({});
+    form.set("language", language);
     run(async () => {
       try {
         const result = await saveTripUpdate(job.assignment_id, form);
@@ -39,7 +40,7 @@ function TripActions({ job, refresh }: { job: DriverJob; refresh: () => Promise<
         if (result.message && form.get("operation") === "issue") issueForm.current?.reset();
         await refresh();
       } catch {
-        setMessage({ error: "The update could not be sent. Refresh and try again." });
+        setMessage({ error: t.sendError });
       }
     });
   }
@@ -58,20 +59,20 @@ function TripActions({ job, refresh }: { job: DriverJob; refresh: () => Promise<
         form.set("operation", "progress");
         form.set("progress", next);
         submit(form);
-      }}>{pending ? "Saving update..." : "Mark " + progressLabels[next]}</button>}
+      }}>{pending ? t.saving : next === "on_the_way" ? t.startTrip : t.endTrip}</button>}
       <details className="rounded-lg border border-slate-200 px-3">
-        <summary className="cursor-pointer py-3 text-sm font-semibold">Report a problem or delay</summary>
+        <summary className="cursor-pointer py-3 text-sm font-semibold">{t.report}</summary>
         <form method="post" ref={issueForm} onSubmit={report} className="space-y-3 pb-3">
           <fieldset className="space-y-3" disabled={pending}>
-            <label className="block text-sm font-medium">Issue type
+            <label className="block text-sm font-medium">{t.issueType}
               <select name="kind" className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3" required>
-                <option value="delay">Delay</option><option value="problem">Problem</option>
+                <option value="delay">{t.delay}</option><option value="problem">{t.problem}</option>
               </select>
             </label>
-            <label className="block text-sm font-medium">What happened?
+            <label className="block text-sm font-medium">{t.description}
               <textarea name="description" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" rows={3} maxLength={1000} required />
             </label>
-            <button className={secondary}>Send to dispatch</button>
+            <button className={secondary}>{t.send}</button>
           </fieldset>
         </form>
       </details>
@@ -81,12 +82,13 @@ function TripActions({ job, refresh }: { job: DriverJob; refresh: () => Promise<
   );
 }
 
-function TripCard({ job, refresh }: { job: DriverJob; refresh: () => Promise<void> }) {
+function TripCard({ job, refresh, language }: { job: DriverJob; refresh: () => Promise<void>; language: DriverLanguage }) {
+  const t = driverCopy[language];
   if (job.state !== "active" && job.state !== "completed") {
-    const details = notice[job.state];
+    const details = t.notice[job.state];
     return <Card className="space-y-2 border-amber-200 bg-amber-50 p-4">
       <h2 className="font-semibold text-amber-950">{details.title}</h2>
-      <p className="text-sm text-amber-950">{dateLabel(job.scheduled_pickup_at)} MYT</p>
+      <p className="text-sm text-amber-950">{dateTimeLabel(job.scheduled_pickup_at, language)}</p>
       <p className="text-sm text-amber-950">{details.text}</p>
     </Card>;
   }
@@ -94,38 +96,39 @@ function TripCard({ job, refresh }: { job: DriverJob; refresh: () => Promise<voi
   return (
     <Card className="space-y-4 p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="font-semibold tabular-nums">{dateLabel(job.scheduled_pickup_at)} MYT</p>
-        <Badge tone={job.state === "completed" ? "teal" : "blue"}>{progressLabels[job.progress]}</Badge>
+        <p className="font-semibold tabular-nums">{dateTimeLabel(job.scheduled_pickup_at, language)}</p>
+        <Badge tone={job.state === "completed" ? "teal" : "blue"}>{t.progress[job.progress]}</Badge>
       </div>
-      <p className="text-sm text-slate-600">Expected end {dateLabel(job.expected_end_at)} MYT</p>
-      {job.overdue && <p className="text-sm font-medium text-amber-900">In progress past the scheduled end.</p>}
+      <p className="text-sm text-slate-600">{t.end} {dateTimeLabel(job.expected_end_at, language)}</p>
+      {job.overdue && <p className="text-sm font-medium text-amber-900">{t.overdue}</p>}
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
-        <div><dt className="font-semibold">Pickup</dt><dd>{job.pickup_location ?? "—"}</dd></div>
-        <div><dt className="font-semibold">Drop-off</dt><dd>{job.destination ?? "—"}</dd></div>
-        <div><dt className="font-semibold">Passengers and luggage</dt><dd>{job.passengers ?? "—"} passengers · {job.suitcases ?? "—"} large suitcases</dd></div>
-        <div><dt className="font-semibold">Your vehicle</dt><dd>{job.vehicle_name ?? "—"}{job.vehicle_plate && " · " + job.vehicle_plate}</dd></div>
-        {job.flight && <div><dt className="font-semibold">Flight</dt><dd>{job.flight}</dd></div>}
-        {job.other_drivers.length > 0 && <div><dt className="font-semibold">Other drivers on this trip</dt><dd>{job.other_drivers.join(", ")}</dd></div>}
+        <div><dt className="font-semibold">{t.pickup}</dt><dd>{job.pickup_location ?? "—"}</dd></div>
+        <div><dt className="font-semibold">{t.destination}</dt><dd>{job.destination ?? "—"}</dd></div>
+        <div><dt className="font-semibold">{t.load}</dt><dd>{job.passengers ?? "—"} {t.passengers} · {job.suitcases ?? "—"} {t.suitcases}</dd></div>
+        <div><dt className="font-semibold">{t.vehicle}</dt><dd>{job.vehicle_name ?? "—"}{job.vehicle_plate && " · " + job.vehicle_plate}</dd></div>
+        {job.flight && <div><dt className="font-semibold">{t.flight}</dt><dd>{job.flight}</dd></div>}
+        {job.other_drivers.length > 0 && <div><dt className="font-semibold">{t.otherDrivers}</dt><dd>{job.other_drivers.join(", ")}</dd></div>}
       </dl>
       <div className="rounded-lg bg-slate-50 p-3">
-        <h2 className="text-sm font-semibold">{job.customer_name ?? "Customer"}</h2>
+        <h2 className="text-sm font-semibold">{job.customer_name ?? t.customer}</h2>
         {job.customer_phone && <p className="text-sm text-slate-600">{job.customer_phone}</p>}
         {links && <div className="mt-2 grid grid-cols-2 gap-2">
-          <a href={links.call} className={secondary + " flex items-center justify-center text-teal-800"}>Call</a>
+          <a href={links.call} className={secondary + " flex items-center justify-center text-teal-800"}>{t.call}</a>
           <a href={links.whatsapp} target="_blank" rel="noreferrer" className={secondary + " flex items-center justify-center text-teal-800"}>WhatsApp</a>
         </div>}
       </div>
-      {job.state === "active" && <TripActions job={job} refresh={refresh} />}
+      {job.state === "active" && <TripActions job={job} refresh={refresh} language={language} />}
     </Card>
   );
 }
 
-export function DriverPortal({ initialSchedule, initialDenied }: { initialSchedule: DriverSchedule | null; initialDenied: boolean }) {
+export function DriverPortal({ initialSchedule, initialDenied, language }: { initialSchedule: DriverSchedule | null; initialDenied: boolean; language: DriverLanguage }) {
+  const t = driverCopy[language];
   const [schedule, setSchedule] = useState(initialSchedule);
   const [denied, setDenied] = useState(initialDenied);
   const [view, setView] = useState<ScheduleView>("today");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(!initialSchedule && !initialDenied ? "The schedule could not be loaded." : "");
+  const [error, setError] = useState<"scheduleError" | "refreshError" | "">(!initialSchedule && !initialDenied ? "scheduleError" : "");
   const inFlight = useRef<AbortController>(null);
 
   const refresh = useCallback(async () => {
@@ -151,7 +154,7 @@ export function DriverPortal({ initialSchedule, initialDenied }: { initialSchedu
     } catch {
       if (!controller.signal.aborted) {
         setSchedule(null);
-        setError("The schedule could not be refreshed.");
+        setError("refreshError");
       }
     } finally {
       if (inFlight.current === controller) {
@@ -182,19 +185,20 @@ export function DriverPortal({ initialSchedule, initialDenied }: { initialSchedu
   const jobs = schedule ? tripsInWindow(schedule, view) : [];
   return (
     <section className="space-y-4" aria-busy={loading}>
-      <div className="grid grid-cols-3 gap-2" aria-label="Schedule period" role="group">
-        {tabs.map(tab => <button type="button" key={tab.key} aria-pressed={view === tab.key}
-          onClick={() => setView(tab.key)}
-          className="min-h-11 rounded-lg border border-slate-300 px-1 py-2 text-sm font-medium aria-pressed:border-teal-700 aria-pressed:bg-teal-50">{tab.label}</button>)}
+      <div className="grid grid-cols-3 gap-2" aria-label={t.schedulePeriod} role="group">
+        {tabs.map(tab => <button type="button" key={tab} aria-pressed={view === tab}
+          onClick={() => setView(tab)}
+          className="min-h-11 rounded-lg border border-slate-300 px-1 py-2 text-sm font-medium aria-pressed:border-teal-700 aria-pressed:bg-teal-50">{t.tabs[tab]}</button>)}
       </div>
-      <button type="button" className={secondary} disabled={loading} onClick={() => void refresh()}>
-        {loading ? "Refreshing..." : "Refresh schedule"}
+      <button type="button" className={secondary + " inline-flex size-11 items-center justify-center"} disabled={loading}
+        aria-label={loading ? t.refreshing : t.refresh} title={t.refresh} onClick={() => void refresh()}>
+        <span aria-hidden="true" className={"text-2xl leading-none " + (loading ? "motion-safe:animate-spin motion-safe:[animation-direction:reverse]" : "")}>↺</span>
       </button>
-      {denied && <p role="alert" className="text-sm">Driver access is unavailable. <Link className="font-semibold text-teal-800 underline" href="/login">Sign in again</Link> or contact dispatch.</p>}
-      {error && <p role="alert" className="text-sm text-red-700">{error} Use Refresh schedule to try again.</p>}
+      {denied && <p role="alert" className="text-sm">{t.denied} <Link className="font-semibold text-teal-800 underline" href="/login">{t.signInAgain}</Link> {t.contactDispatch}</p>}
+      {error && <p role="alert" className="text-sm text-red-700">{t[error]} {t.retry}</p>}
       {schedule && (jobs.length ? <ul className="space-y-3">
-        {jobs.map(job => <li key={job.assignment_id}><TripCard job={job} refresh={refresh} /></li>)}
-      </ul> : <Card className="p-4"><p className="text-sm text-slate-600">No assigned trips in this view.</p></Card>)}
+        {jobs.map(job => <li key={job.assignment_id}><TripCard job={job} refresh={refresh} language={language} /></li>)}
+      </ul> : <Card className="p-4"><p className="text-sm text-slate-600">{t.empty}</p></Card>)}
     </section>
   );
 }

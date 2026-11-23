@@ -10,20 +10,27 @@ type Props = {
   onChange?: (value: string) => void;
   required?: boolean;
   allowUnavailable?: boolean;
+  groupAvailability?: boolean;
 };
 
-function ResourceSelector({ options, name, defaultValue, value, onChange, required, allowUnavailable, label }: Props & { label: string }) {
+function ResourceSelector({ options, name, defaultValue, value, onChange, required, allowUnavailable, groupAvailability, label }: Props & { label: string }) {
+  const renderOption = (option: ResourceOption) => <option key={option.id} value={option.id} disabled={!allowUnavailable && !!option.issue}>
+    {option.name}{option.detail && " · " + option.detail}{option.passenger_capacity === undefined ? ""
+      : ` · ${option.passenger_capacity} passengers, ${option.large_suitcase_capacity} large suitcases`}
+    {option.issue ? " · " + resourceIssues[option.issue] : ""}
+  </option>;
+  const available = options.filter(option => !option.issue);
+  const unavailable = options.filter(option => !!option.issue);
   return (
-    <label className="block text-sm font-medium">{label}
+    <label className="block min-w-0 text-sm font-medium">{label}
       <select name={name} defaultValue={value === undefined ? defaultValue ?? "" : undefined} value={value}
         onChange={onChange ? event => onChange(event.target.value) : undefined} required={required}
         className="mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
         <option value="">Select {label.toLowerCase()}</option>
-        {options.map(option => <option key={option.id} value={option.id} disabled={!allowUnavailable && !!option.issue}>
-          {option.name} · {option.detail}{option.passenger_capacity === undefined ? ""
-            : ` · ${option.passenger_capacity} passengers, ${option.large_suitcase_capacity} large suitcases`}
-          {option.issue ? " · " + resourceIssues[option.issue] : ""}
-        </option>)}
+        {groupAvailability ? <>
+          {!!available.length && <optgroup label="Available">{available.map(renderOption)}</optgroup>}
+          {!!unavailable.length && <optgroup label="Unavailable">{unavailable.map(renderOption)}</optgroup>}
+        </> : options.map(renderOption)}
       </select>
     </label>
   );

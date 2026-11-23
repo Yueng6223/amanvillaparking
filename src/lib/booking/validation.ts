@@ -1,9 +1,9 @@
-export const shuttleLocations = ["KLIA Terminal 1", "KLIA Terminal 2", "ERL Salak Tinggi"];
+import type { ShuttleRoute } from "./routes";
 export const maxSpaces = 10;
 export type Language = "en" | "ms";
 
 type ErrorCode = "customer" | "parking" | "vehicles" | "departure" | "return" | "order" | "terms" | "invalid";
-type Shuttle = { location: string; pickup: string; passengers: number; suitcases: number; flight: string | null; notes: string | null };
+type Shuttle = { routeId: string; origin: string; destination: string; estimatedEnd: string; pickup: string; passengers: number; suitcases: number; flight: string | null; notes: string | null };
 
 class InputError extends Error {
   readonly code: ErrorCode;
@@ -19,13 +19,25 @@ function text(form: FormData, key: string) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+export function readDateTime(read: (key: string) => unknown, name: string): string {
+  const date = read(name + "Date");
+  const time = read(name + "Time");
+  if (date != null || time != null) {
+    const datePart = typeof date === "string" ? date.trim() : "";
+    const timePart = typeof time === "string" ? time.trim() : "";
+    return datePart || timePart ? datePart + "T" + timePart : "";
+  }
+  const combined = read(name);
+  return typeof combined === "string" ? combined.trim() : "";
+}
+
 function integer(value: string, min: number, max: number) {
   const number = /^\d{1,3}$/.test(value) ? Number(value) : NaN;
   return number >= min && number <= max ? number : null;
 }
 
 function localTime(value: string) {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:(?:00|30)$/.test(value)) return null;
   const date = new Date(value + "+08:00");
   if (!Number.isFinite(date.getTime())) return null;
   const local = new Date(date.getTime() + 8 * 3600000).toISOString().slice(0, 16);
@@ -34,8 +46,8 @@ function localTime(value: string) {
 
 function parking(form: FormData, now: number): { type: "covered" | "uncovered"; start: string; end: string; spaces: number } {
   const type = text(form, "parkingType");
-  const start = localTime(text(form, "start"));
-  const end = localTime(text(form, "end"));
+  const start = localTime(readDateTime(key => form.get(key), "start"));
+  const end = localTime(readDateTime(key => form.get(key), "end"));
   const spaces = integer(text(form, "spaces"), 1, maxSpaces);
   if ((type !== "covered" && type !== "uncovered") || !start || !end
     || Date.parse(start) < Math.floor(now / 60000) * 60000 || start >= end || spaces === null) {
@@ -44,24 +56,30 @@ function parking(form: FormData, now: number): { type: "covered" | "uncovered"; 
   return { type, start, end, spaces };
 }
 
-function shuttle(form: FormData, direction: "departure" | "return", start: string, end: string): Shuttle | null {
+function shuttle(form: FormData, direction: "departure" | "return", start: string, end: string, routes: ShuttleRoute[]): Shuttle | null {
   const choice = text(form, direction);
   if (choice === "no") return null;
-  const location = text(form, direction + "Location");
-  const pickup = localTime(text(form, direction + "Pickup"));
+  const origin = text(form, direction + "Origin");
+  const destination = text(form, direction + "Destination");
+  const route = routes.find(candidate => candidate.origin.id === origin && candidate.destination.id === destination);
+  const pickup = localTime(readDateTime(key => form.get(key), direction + "Pickup"));
   const passengers = integer(text(form, direction + "Passengers"), 1, 100);
   const suitcases = integer(text(form, direction + "Suitcases"), 0, 100);
   const flight = text(form, direction + "Flight").toUpperCase().replaceAll(" ", "");
   const notes = text(form, direction + "Notes");
-  if (choice !== "yes" || !shuttleLocations.includes(location) || !pickup || pickup < start || pickup > end
+  if (choice !== "yes" || !route || !pickup || pickup < start || pickup > end
     || passengers === null || suitcases === null || notes.length > 500
-    || (flight && (direction !== "return" || location === "ERL Salak Tinggi" || !/^[A-Z0-9]{2,3}\d{1,4}[A-Z]?$/.test(flight)))) {
+    || (flight && !/^[A-Z0-9]{2,3}\d{1,4}[A-Z]?$/.test(flight))) {
     throw new InputError(direction);
   }
-  return { location, pickup, passengers, suitcases, flight: flight || null, notes: notes || null };
+  return {
+    routeId: route.id, origin: route.origin.name, destination: route.destination.name,
+    estimatedEnd: new Date(Date.parse(pickup) + route.estimated_duration_minutes * 60000).toISOString(),
+    pickup, passengers, suitcases, flight: flight || null, notes: notes || null,
+  };
 }
 
-function parse(form: FormData, now: number, submit: boolean) {
+function parse(form: FormData, now: number, submit: boolean, routes: ShuttleRoute[]) {
   const name = text(form, "name");
   const rawPhone = text(form, "phone").replace(/[\s().-]/g, "");
   const phone = rawPhone.replace(/^0(?!0)/, "+60").replace(/^0060/, "+60").replace(/^60/, "+60");
@@ -85,16 +103,16 @@ function parse(form: FormData, now: number, submit: boolean) {
   });
   if (new Set(vehicles.map(vehicle => vehicle.plate)).size !== spaces) throw new InputError("vehicles");
 
-  const departure = shuttle(form, "departure", start, end);
-  const returning = shuttle(form, "return", start, end);
+  const departure = shuttle(form, "departure", start, end, routes);
+  const returning = shuttle(form, "return", start, end, routes);
   if (departure && returning && returning.pickup <= departure.pickup) throw new InputError("order");
   if (submit && text(form, "accept") !== "on") throw new InputError("terms");
   return { name, phone, email: email || null, type, start, end, vehicles, departure, return: returning };
 }
 
-export function validateBooking(form: FormData, now: number, submit = false) {
+export function validateBooking(form: FormData, now: number, submit = false, routes: ShuttleRoute[] = []) {
   try {
-    return { ok: true, booking: parse(form, now, submit) } as const;
+    return { ok: true, booking: parse(form, now, submit, routes) } as const;
   } catch (error) {
     if (!(error instanceof InputError)) throw error;
     return { ok: false, error: error.code } as const;

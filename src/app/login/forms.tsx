@@ -25,14 +25,14 @@ export function LoginForm() {
   );
 }
 
-export function LogoutForm() {
+export function LogoutForm({ labels }: { labels?: { idle: string; pending: string; error: string } }) {
   const [error, action, pending] = useActionState(logout, "");
   return (
     <form action={action}>
       <button disabled={pending} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium disabled:opacity-60">
-        {pending ? "Signing out..." : "Sign out"}
+        {pending ? labels?.pending ?? "Signing out..." : labels?.idle ?? "Sign out"}
       </button>
-      {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
+      {error && <p role="alert" className="mt-2 text-sm text-red-700">{labels?.error ?? error}</p>}
     </form>
   );
 }

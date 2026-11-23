@@ -122,17 +122,20 @@ test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, and
     const { rows: [{ id: driver }] } = await first.query("select public.admin_save_driver(null,'Concurrent driver',null,'RACE-1',true) as id");
     const { rows: [{ id: vehicle }] } = await first.query("select public.admin_save_shuttle_vehicle(null,'Concurrent van','RACE1','Van',8,5,true) as id");
     for (let day = 0; day < 7; day++) await first.query("select public.admin_save_driver_shift($1,null,$2,'00:00','24:00',null,null,true)", [driver, day]);
-    async function shuttle(plate) {
+    await first.query(`update public.shuttle_routes set estimated_duration_minutes = 110
+      where origin = (select id from public.shuttle_locations where name = 'AmanVilla Parking')
+        and destination = (select id from public.shuttle_locations where name = 'KLIA T2')`);
+    async function shuttle(plate, requested = "2035-01-05T23:00+08") {
       const { rows: [{ id }] } = await first.query("select public.admin_save_booking(null,null,$1) as id", [{
         name: "Dispatch race guest", phone: "+60123456789", type: "covered", start: "2035-01-05T04:00+08", end: "2035-01-07T00:00+08",
-        vehicles: [{ plate, model: "Myvi" }], departure: { enabled: true, origin: "Lobby", destination: "Airport", passengers: 4, suitcases: 2 },
+        vehicles: [{ plate, model: "Myvi" }], departure: { enabled: true, requested, origin: "AmanVilla Parking", destination: "KLIA T2", passengers: 4, suitcases: 2 },
       }]);
       return (await first.query("select id, updated_at::text as version from public.shuttle_jobs where booking_id = $1", [id])).rows[0];
     }
     const tripA = await shuttle("DSPA1");
     const tripB = await shuttle("DSPB2");
     const assign = (client, trip) => client.query(
-      "select public.admin_save_dispatch($1,$2,'2035-01-05T23:00+08','2035-01-06T01:00+08',$3,null)",
+      "select public.admin_save_dispatch($1,$2,$3,null)",
       [trip.id, trip.version, JSON.stringify([{ driver_id: driver, vehicle_id: vehicle }])],
     );
     await first.query("begin");
@@ -152,30 +155,28 @@ test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, and
     await first.query("select public.admin_link_driver_invite($1,$2,'race-a@example.test')", [driver, profileA]);
     await first.query("select public.admin_link_driver_invite($1,$2,'race-b@example.test')", [driverB, profileB]);
     for (let day = 0; day < 7; day++) await first.query("select public.admin_save_driver_shift($1,null,$2,'00:00','24:00',null,null,true)", [driverB, day]);
-    await first.query(`select public.admin_save_dispatch(id,updated_at,
-        ((now() at time zone 'Asia/Kuala_Lumpur')::date + time '23:00') at time zone 'Asia/Kuala_Lumpur',
-        (((now() at time zone 'Asia/Kuala_Lumpur')::date + 1) + time '01:00') at time zone 'Asia/Kuala_Lumpur',$2,null)
-      from public.shuttle_jobs where id=$1`, [tripA.id, JSON.stringify([
+    const { rows: [{ pickup }] } = await first.query(`select
+      ((now() at time zone 'Asia/Kuala_Lumpur')::date + time '23:00') at time zone 'Asia/Kuala_Lumpur' as pickup`);
+    const sharedTrip = await shuttle("SHARED1", pickup.toISOString());
+    await first.query("select public.admin_save_dispatch($1,$2,$3,null)", [sharedTrip.id, sharedTrip.version, JSON.stringify([
       { driver_id: driver, vehicle_id: vehicle }, { driver_id: driverB, vehicle_id: vehicleB },
     ])]);
-    const { rows: pairs } = await first.query("select id,driver_id from public.shuttle_assignments where job_id=$1 and released_at is null", [tripA.id]);
+    const { rows: pairs } = await first.query("select id,driver_id from public.shuttle_assignments where job_id=$1 and released_at is null", [sharedTrip.id]);
     const assignmentA = pairs.find(pair => pair.driver_id === driver).id;
     const assignmentB = pairs.find(pair => pair.driver_id === driverB).id;
     await first.query("select set_config('request.jwt.claim.sub',$1,false)", [profileA]);
     await second.query("select set_config('request.jwt.claim.sub',$1,false)", [profileB]);
     const step = (client, assignment, progress) => client.query("select public.driver_update_progress($1,$2)", [assignment, progress]);
-    for (const progress of ["on_the_way", "arrived", "passenger_picked_up"]) {
-      await step(first, assignmentA, progress);
-      await step(second, assignmentB, progress);
-    }
+    await step(first, assignmentA, "on_the_way");
+    await step(second, assignmentB, "on_the_way");
     await first.query("begin");
     await step(first, assignmentA, "completed");
     const secondCompletion = step(second, assignmentB, "completed").then(() => null, error => error);
     await expectLockWait("transactionid");
-    assert.equal((await owner.query("select status from public.shuttle_jobs where id=$1", [tripA.id])).rows[0].status, "in_transit");
+    assert.equal((await owner.query("select status from public.shuttle_jobs where id=$1", [sharedTrip.id])).rows[0].status, "in_transit");
     await first.query("commit");
     assert.equal(await secondCompletion, null);
-    assert.equal((await owner.query("select status from public.shuttle_jobs where id=$1", [tripA.id])).rows[0].status, "completed");
+    assert.equal((await owner.query("select status from public.shuttle_jobs where id=$1", [sharedTrip.id])).rows[0].status, "completed");
   } finally {
     await first.end();
     await second.end();

@@ -1,169 +1,80 @@
 ﻿import Link from "next/link";
 import { Badge, Card } from "@/components/ui";
-import { displayDate, parkingLabels } from "@/lib/admin-bookings/model";
-import { dayLabel, highOccupancy } from "@/lib/parking/calendar";
-import { addDays } from "@/lib/operations/dates";
-import type { OperationsDashboard, ParkingDay, PlannerDay, TimelineEntry } from "@/lib/operations/model";
+import { dispatchLink } from "@/lib/dispatch/links";
+import { addDays, dashboardHref, weekStart } from "@/lib/operations/dates";
+import type { OperationsDashboard } from "@/lib/operations/model";
+import { dayLabel } from "@/lib/parking/calendar";
 
-const action = "text-sm font-medium text-teal-800 underline";
+const shortDate = new Intl.DateTimeFormat("en-MY", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kuala_Lumpur" });
 
-export function dispatchLink(from: string, to: string, options?: { job?: string; filter?: string }) {
-  const params = new URLSearchParams({ view: "range", from, to });
-  if (options?.job) params.set("job", options.job);
-  if (options?.filter) params.set("filter", options.filter);
-  return "/admin/dispatch?" + params.toString() + (options?.job ? "#dispatch-editor" : "");
-}
-
-function parkingFlag(parking: ParkingDay) {
-  if (!parking.configured) return "Capacity missing";
-  if (parking.over_capacity) return "Over capacity";
-  if (parking.peak_percent >= highOccupancy) return "High confirmed occupancy";
-  if (parking.demand_percent >= highOccupancy) return "High demand with pending requests";
-  return null;
-}
-
-export function WeeklyPlanner({ days, selected, previous, next, dayHref }: {
-  days: PlannerDay[]; selected: string; previous?: string; next?: string; dayHref: (day: string) => string;
-}) {
+export function RangePlanner({ dates, reports, today }: { dates: string[]; reports: Record<string, OperationsDashboard>; today: string }) {
   return (
-    <Card className="space-y-4 p-4 sm:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-semibold">Weekly Operations Planner</h2>
-          <p className="text-sm text-slate-600">Overnight trips appear on each day they overlap.</p>
-        </div>
-        <nav aria-label="Planner weeks" className="flex gap-3">
-          {previous && <Link href={previous} className={action} prefetch={false}>Previous week</Link>}
-          {next && <Link href={next} className={action} prefetch={false}>Next week</Link>}
-        </nav>
-      </div>
-      {days.length === 0 && <p className="text-sm">No planner dates found.</p>}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-7">
-        {days.map(day => (
-          <article key={day.day} className={"space-y-2 rounded-lg border p-3 text-sm " + (selected === day.day ? "border-teal-600 bg-teal-50" : "border-slate-200")}>
-            <Link href={dayHref(day.day) + "#daily-operations"} prefetch={false} aria-current={selected === day.day ? "date" : undefined}
-              className="block font-semibold text-teal-900 underline">{dayLabel(day.day)}</Link>
-            <p>{day.check_ins} check-ins · {day.check_outs} check-outs</p>
-            <p>{day.jobs} shuttle jobs · <span className={day.understaffed ? "font-medium text-amber-900" : ""}>{day.understaffed} understaffed</span></p>
-            <p>{day.scheduled_drivers} scheduled drivers · {day.assignments} assignments</p>
-            <p>{day.available_drivers === null ? "Choose a driver interval" : day.available_drivers + " drivers available in window"}</p>
-            <ul className="space-y-1 border-t border-slate-200 pt-2 text-xs">
-              {day.parking.map(parking => {
-                const warning = parkingFlag(parking);
-                const capacity = parking.min_capacity === parking.max_capacity ? parking.min_capacity : parking.min_capacity + "–" + parking.max_capacity;
-                return <li key={parking.parking_type}>
-                  <p>{parkingLabels[parking.parking_type]} peak {parking.peak_occupied} / {capacity ?? "—"}{parking.configured ? " (" + parking.peak_percent + "%)" : ""}</p>
-                  {warning && <p className="font-medium text-amber-900">{warning}</p>}
-                </li>;
-              })}
-            </ul>
-          </article>
-        ))}
-      </div>
+    <Card>
+      <ul className="divide-y divide-slate-200">
+        {dates.map(date => {
+          const data = reports[weekStart(date)];
+          const day = data?.week?.find(day => day.day === date);
+          const start = Date.parse(date + "T00:00:00+08:00");
+          const end = Date.parse(addDays(date, 1) + "T00:00:00+08:00");
+          const conflict = data?.daily.some(event => event.conflict && Date.parse(event.at) < end
+            && (event.ends ? Date.parse(event.ends) > start : Date.parse(event.at) >= start)) || (data?.timeline ?? []).some(entry => (entry.driver_issue || entry.vehicle_issue)
+            && Date.parse(entry.starts) < end && Date.parse(entry.ends) > start);
+          return <li key={date}>
+            <Link href={dashboardHref("day", date)} prefetch={false}
+              className="grid gap-1 px-4 py-3 hover:bg-slate-50 sm:grid-cols-[9rem_1fr_auto] sm:items-center sm:gap-3">
+              <span className="font-semibold text-teal-800">{shortDate.format(new Date(date + "T00:00:00Z"))}
+                {date === today && <span className="ml-2 text-xs text-slate-600">Today</span>}</span>
+              {day ? <><span className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-700">
+                {day.check_ins > 0 && <span>{day.check_ins} check-ins</span>}
+                {day.check_outs > 0 && <span>{day.check_outs} check-outs</span>}
+                {day.jobs > 0 && <span>{day.jobs} shuttle {day.jobs === 1 ? "job" : "jobs"}</span>}
+                {!day.check_ins && !day.check_outs && !day.jobs && <span>No operations scheduled</span>}
+              </span>
+              {conflict ? <Badge tone="red">Scheduling conflict</Badge>
+                : day.understaffed > 0 && <Badge tone="amber">{day.understaffed} need staffing</Badge>}</>
+                : <span className="text-sm text-slate-600">Open day details</span>}
+            </Link>
+          </li>;
+        })}
+      </ul>
     </Card>
   );
 }
 
-const clock = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kuala_Lumpur", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-
-function dayEntries(entries: TimelineEntry[], day: string) {
-  const start = Date.parse(day + "T00:00:00+08:00");
-  const end = Date.parse(addDays(day, 1) + "T00:00:00+08:00");
-  return entries.filter(entry => Date.parse(entry.starts) < end && Date.parse(entry.ends) > start).map(entry => ({
-    ...entry,
-    time: (Date.parse(entry.starts) < start ? "00:00" : clock.format(new Date(entry.starts)))
-      + "–" + (Date.parse(entry.ends) >= end ? "24:00" : clock.format(new Date(entry.ends))),
-  }));
-}
-
-export function DriverTimeline({ entries, days }: { entries: TimelineEntry[]; days: PlannerDay[] }) {
-  const drivers = new Map<string, { name: string; entries: TimelineEntry[] }>();
-  for (const entry of entries) {
-    const driver = drivers.get(entry.driver_id);
-    if (driver) driver.entries.push(entry);
-    else drivers.set(entry.driver_id, { name: entry.driver, entries: [entry] });
-  }
+export function DailyOperations({ day, data }: { day: string; data: OperationsDashboard }) {
+  const dayStart = Date.parse(day + "T00:00:00+08:00");
   return (
-    <Card className="space-y-3 p-4 sm:p-5">
-      <h2 className="font-semibold">Weekly driver timeline</h2>
-      {drivers.size === 0 ? <p className="text-sm text-slate-600">No driver assignments this week.</p> : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] text-left text-xs">
-            <thead><tr className="border-b">
-              <th scope="col" className="p-2">Driver</th>
-              {days.map(day => <th scope="col" key={day.day} className="min-w-24 p-2">{dayLabel(day.day).split(",")[0]} {Number(day.day.slice(-2))}</th>)}
-            </tr></thead>
-            <tbody>
-              {[...drivers].map(([id, driver]) => <tr key={id} className="border-b align-top last:border-none">
-                <th scope="row" className="p-2"><Link href={"/admin/drivers/" + id} className="font-semibold text-teal-800 underline">{driver.name}</Link></th>
-                {days.map(day => <td className="space-y-1 p-2" key={day.day}>
-                  {dayEntries(driver.entries, day.day).map(entry => <Link key={entry.id} href={dispatchLink(day.day, day.day, { job: entry.job_id })}
-                    className={"block rounded border px-2 py-1 " + (entry.driver_issue || entry.vehicle_issue ? "border-amber-300 bg-amber-50" : "border-teal-200 bg-teal-50")}>
-                    <span className="block font-medium">{entry.time}</span>
-                    <span>{entry.reference ?? "Shuttle job"}</span>
-                    {(entry.driver_issue || entry.vehicle_issue) && <span className="block text-amber-900">Conflict</span>}
-                  </Link>)}
-                </td>)}
-              </tr>)}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </Card>
-  );
-}
-
-export function DailyOperations({ day, data, quickHref }: { day: string; data: OperationsDashboard; quickHref: (id: string) => string }) {
-  return (
-    <Card className="space-y-3 p-4 sm:p-5">
-      <section id="daily-operations" className="scroll-mt-6">
-        <h2 className="font-semibold">Daily operations</h2>
-        <p className="text-sm text-slate-600">{dayLabel(day)}</p>
-      </section>
-      {data.daily.length === 0 ? <p className="text-sm text-slate-600">No confirmed parking movements or shuttle jobs for this day.</p> : (
+    <Card>
+      {data.daily.length === 0 ? <p className="p-4 text-sm text-slate-600">No check-ins, check-outs, or shuttle pickups for {dayLabel(day)}.</p> : (
         <ul className="divide-y divide-slate-200">
-          {data.daily.map(event => (
-            <li key={event.kind + event.id} className="flex flex-wrap items-start justify-between gap-2 py-3 text-sm">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge>{event.kind === "shuttle" ? "Shuttle" : event.kind === "check_in" ? "Check-in" : "Check-out"}</Badge>
-                  <Link className="font-semibold text-teal-800 underline" href={event.kind === "shuttle"
-                    ? dispatchLink(day, day, { job: event.id }) : "/admin/bookings/" + event.id}>{event.reference ?? "Open details"}</Link>
-                  {event.conflict ? <Badge tone="red">Conflict</Badge>
-                    : event.editable && event.fully_staffed === false ? <Badge tone="amber">Understaffed</Badge> : null}
-                </div>
-                <p className="mt-1">{event.detail ?? "—"} · {event.kind !== "shuttle" ? displayDate(event.at)
-                  : event.scheduled_at ? displayDate(event.scheduled_at) + " to " + displayDate(event.ends)
-                  : event.requested_at ? "Requested " + displayDate(event.requested_at) : "Unscheduled"}</p>
-                {event.extra && <p className="capitalize text-slate-600">{event.extra}</p>}
-              </div>
-              {event.editable && <Link className={action} href={quickHref(event.id) + "#quick-assignment"} prefetch={false}>Quick assign</Link>}
-            </li>
-          ))}
+          {data.daily.map(event => {
+            const shuttle = event.kind === "shuttle";
+            const ongoing = Date.parse(event.at) < dayStart;
+            return <li key={event.kind + event.id}>
+              <Link href={shuttle ? dispatchLink(day, day, { job: event.id }) : "/admin/bookings/" + event.id} prefetch={false}
+                className="grid grid-cols-[4rem_minmax(0,1fr)] items-start gap-3 p-4 hover:bg-slate-50">
+                <span className="text-sm font-semibold tabular-nums text-slate-700">
+                  {ongoing ? "Overnight" : clock.format(new Date(event.at))}
+                  {shuttle && !ongoing && !event.scheduled_at && <span className="block text-xs font-normal">Requested</span>}
+                </span>
+                <span className="min-w-0 space-y-1">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <Badge>{shuttle ? "Shuttle pickup" : event.kind === "check_in" ? "Check-in" : "Check-out"}</Badge>
+                    <span className="font-semibold text-teal-800 underline">{event.reference ?? (shuttle ? "Open dispatch job" : "Open booking")}</span>
+                    {event.conflict ? <Badge tone="red">Conflict</Badge>
+                      : event.fully_staffed === false && event.editable && <Badge tone="amber">Needs staffing</Badge>}
+                  </span>
+                  {event.detail && <span className="block break-words text-sm text-slate-700">{event.detail}</span>}
+                </span>
+              </Link>
+            </li>;
+          })}
         </ul>
       )}
-      {data.daily_count > data.daily.length && <p className="text-sm text-slate-600">Showing the first {data.daily.length} of {data.daily_count} events.</p>}
-      <div className="flex flex-wrap gap-4">
-        <Link href={"/admin/parking?month=" + day.slice(0, 7) + "&day=" + day} className={action}>Open parking day</Link>
-        <Link href={dispatchLink(day, day)} className={action}>Open dispatch day</Link>
-      </div>
-    </Card>
-  );
-}
-
-export function HighDemand({ rows }: { rows: OperationsDashboard["high_demand"] }) {
-  return (
-    <Card className="space-y-3 p-4 sm:p-5">
-      <div><h2 className="font-semibold">Upcoming high-demand dates</h2>
-        <p className="text-sm text-slate-600">Next 14 days with peak demand at {highOccupancy}% of capacity or higher. Pending requests are included in projected demand.</p></div>
-      {rows.length === 0 ? <p className="text-sm text-slate-600">No configured days reach this threshold.</p> : (
-        <ul className="divide-y text-sm">
-          {rows.map(row => <li className="space-y-1 py-2" key={row.day + row.parking_type}>
-            <Link href={"/admin/parking?month=" + row.day.slice(0, 7) + "&day=" + row.day} className="font-medium text-teal-800 underline">{dayLabel(row.day)}</Link>
-            <p>{parkingLabels[row.parking_type]} · {row.peak_percent}% confirmed · {row.demand_percent}% projected</p>
-          </li>)}
-        </ul>
-      )}
+      {data.daily_count > data.daily.length && <div className="px-4 py-3 text-sm text-slate-600">
+        Showing {data.daily.length} of {data.daily_count} events. <Link href={dispatchLink(day, day)} className="text-teal-800 underline">Open dispatch day</Link>
+      </div>}
     </Card>
   );
 }

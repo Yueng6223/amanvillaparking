@@ -1,9 +1,10 @@
-﻿import Link from "next/link";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Badge, Card, PageHeader } from "@/components/ui";
 import { AssignmentList, AvailabilityCheck, DriverEditor, Unavailability, WorkingHours } from "@/components/resources/management";
 import { isUuid } from "@/lib/admin-bookings/input";
 import { requirePageRole } from "@/lib/auth/authorize";
+import { readDateTime } from "@/lib/booking/validation";
 import { readDispatchResources } from "@/lib/resources/dispatch";
 import { resourceInterval, type Driver, type ResourceDetail } from "@/lib/resources/model";
 import { InviteDriverForm } from "../invite-form";
@@ -15,8 +16,8 @@ export default async function DriverDetailPage({ params, searchParams }: { param
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const query = await searchParams;
-  const start = typeof query.start === "string" ? query.start.slice(0, 30) : "";
-  const end = typeof query.end === "string" ? query.end.slice(0, 30) : "";
+  const start = readDateTime(name => query[name], "start");
+  const end = readDateTime(name => query[name], "end");
   const interval = resourceInterval(start, end);
   const [record, availability] = await Promise.all([
     client.rpc("admin_resource_detail", { p_kind: "driver", p_id: id }),

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { checkAccess } from "@/lib/auth/authorize";
 import { formText, isUuid } from "@/lib/admin-bookings/input";
+import { readDateTime } from "@/lib/booking/validation";
 import { isCalendarDate } from "@/lib/parking/calendar";
 import { resourceInterval, type ResourceKind } from "@/lib/resources/model";
 
@@ -66,7 +67,7 @@ export async function manageResource(kind: ResourceKind, id: string | null, _pre
     params = { p_driver: id, p_id: entry, p_day: day, p_start: start, p_end: end, p_from: from || null, p_to: to || null, p_active: get("active") === "on" };
   } else if ((option === "block" || option === "cancelBlock") && id) {
     const cancelled = option === "cancelBlock";
-    const interval = cancelled ? null : resourceInterval(get("start"), get("end"));
+    const interval = cancelled ? null : resourceInterval(readDateTime(key => form.get(key), "start"), readDateTime(key => form.get(key), "end"));
     const reason = get("reason");
     if (cancelled ? !entry : !interval || !reason || reason.length > 500) return failure("Enter a valid interval and reason.");
     rpc = "admin_save_resource_block";

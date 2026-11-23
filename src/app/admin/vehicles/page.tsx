@@ -1,9 +1,10 @@
-﻿import Link from "next/link";
+import Link from "next/link";
 import { Badge, Card, PageHeader, Table } from "@/components/ui";
 import { AssignmentList, AvailabilityCheck, Unavailability, VehicleEditor } from "@/components/resources/management";
 import { VehicleSelector } from "@/components/resources/selectors";
 import { isUuid } from "@/lib/admin-bookings/input";
 import { requirePageRole } from "@/lib/auth/authorize";
+import { readDateTime } from "@/lib/booking/validation";
 import { readDispatchResources } from "@/lib/resources/dispatch";
 import { resourceInterval, type ResourceDetail, type ResourceOption, type Vehicle } from "@/lib/resources/model";
 
@@ -14,8 +15,8 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Pro
   const client = await requirePageRole("admin");
   const query = await searchParams;
   const requested = typeof query.vehicle === "string" && isUuid(query.vehicle) ? query.vehicle : null;
-  const start = typeof query.start === "string" ? query.start.slice(0, 30) : "";
-  const end = typeof query.end === "string" ? query.end.slice(0, 30) : "";
+  const start = readDateTime(name => query[name], "start");
+  const end = readDateTime(name => query[name], "end");
   const interval = resourceInterval(start, end);
   const [list, record, availability] = await Promise.all([
     client.from("shuttle_vehicles").select("id, name, registration_number, vehicle_type, passenger_capacity, large_suitcase_capacity, is_active").order("name"),

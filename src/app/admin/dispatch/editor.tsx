@@ -1,9 +1,11 @@
-﻿"use client";
+"use client";
 
 import { useRef, useState, useTransition, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import { DriverSelector, VehicleSelector } from "@/components/resources/selectors";
-import { localInputDate } from "@/lib/admin-bookings/model";
+import { displayDate } from "@/lib/admin-bookings/model";
 import type { Availability, DispatchJob } from "@/lib/dispatch/model";
+import { resourceIssues } from "@/lib/resources/model";
 import { checkDispatch, saveDispatch } from "./actions";
 
 const field = "mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
@@ -11,15 +13,14 @@ const secondary = "rounded-lg border border-slate-300 p-2.5 text-sm font-medium 
 const primary = "rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60";
 type Pair = { key: string; driverId: string; vehicleId: string };
 
-export function DispatchEditor({ job }: { job: DispatchJob }) {
-  const [start, setStart] = useState(localInputDate(job.scheduled_pickup_at));
-  const [end, setEnd] = useState(localInputDate(job.expected_end_at));
-  const [pairs, setPairs] = useState<Pair[]>(() => job.pairs.map(pair => ({
+export function DispatchEditor({ job, initial, savedHref }: { job: DispatchJob; initial: { result?: Availability; error?: string }; savedHref: string }) {
+  const router = useRouter();
+  const hasInterval = !!job.dispatch_start && !!job.dispatch_end;
+  const [pairs, setPairs] = useState<Pair[]>(() => job.pairs.length ? job.pairs.map(pair => ({
     key: pair.id, driverId: pair.driver_id ?? "", vehicleId: pair.vehicle_id ?? "",
-  })));
-  const [availability, setAvailability] = useState<Availability | null>(null);
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  })) : initial.result ? [{ key: "initial", driverId: "", vehicleId: "" }] : []);
+  const [availability, setAvailability] = useState<Availability | null>(initial.result ?? null);
+  const [error, setError] = useState(initial.error ?? "");
   const [operation, setOperation] = useState<"check" | "save">("check");
   const [pending, run] = useTransition();
   const nextPair = useRef(0);
@@ -34,19 +35,13 @@ export function DispatchEditor({ job }: { job: DispatchJob }) {
     || (pair.vehicleId && !availability.resources.vehicles.some(option => option.id === pair.vehicleId && !option.issue)));
   const shortage = !!availability && pairs.length > 0 && !incomplete
     && (capacities.seats < availability.passengers || capacities.luggage < availability.suitcases);
-
-  function clearCheck() {
-    setAvailability(null);
-    setError("");
-    setMessage("");
-  }
+  const unavailableDrivers = availability?.resources.drivers.filter(driver => driver.issue) ?? [];
 
   function check() {
     setOperation("check");
     setError("");
-    setMessage("");
     run(async () => {
-      const response = await checkDispatch(job.id, start, end);
+      const response = await checkDispatch(job.id, job.version);
       setAvailability(response.result ?? null);
       setError(response.error ?? "");
     });
@@ -54,7 +49,7 @@ export function DispatchEditor({ job }: { job: DispatchJob }) {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || (pairs.length && (!availability || incomplete || conflict))) return;
+    if (!hasInterval || pending || (pairs.length && (!availability || incomplete || conflict))) return;
     const data = new FormData(event.currentTarget);
     data.delete("driverId");
     data.delete("vehicleId");
@@ -64,36 +59,34 @@ export function DispatchEditor({ job }: { job: DispatchJob }) {
     }
     setOperation("save");
     setError("");
-    setMessage("");
     run(async () => {
       const result = await saveDispatch(job.id, job.version, data);
-      setError(result.error ?? "");
-      setMessage(result.message ?? "");
+      if (result.error) setError(result.error);
+      else if (result.message) router.replace(savedHref, { scroll: false });
     });
   }
 
   function updatePair(key: string, fieldName: "driverId" | "vehicleId", value: string) {
     setPairs(current => current.map(pair => pair.key === key ? { ...pair, [fieldName]: value } : pair));
-    setMessage("");
   }
 
   return (
     <form method="post" onSubmit={submit}>
-      <fieldset disabled={pending} className="space-y-4">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block text-sm font-medium">Scheduled pickup (MYT)
-            <input className={field} type="datetime-local" name="start" step={1} value={start} required onChange={event => {
-              setStart(event.target.value); clearCheck();
-            }} />
-          </label>
-          <label className="block text-sm font-medium">Expected end (MYT)
-            <input className={field} type="datetime-local" name="end" step={1} value={end} required onChange={event => {
-              setEnd(event.target.value); clearCheck();
-            }} />
-          </label>
-        </div>
-        <button type="button" className={secondary} onClick={check}>{pending && operation === "check" ? "Checking..." : "Check availability and recommend vehicles"}</button>
+      <fieldset disabled={pending} className="min-w-0 space-y-3">
+        {hasInterval && <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-slate-700">Availability checked for {displayDate(job.dispatch_start ?? null)} to {displayDate(job.dispatch_end ?? null)} (MYT)</p>
+          <button type="button" className={secondary} onClick={check}>{pending && operation === "check" ? "Checking..." : "Refresh availability"}</button>
+        </div>}
         {availability && <>
+          {!!unavailableDrivers.length && <details className="rounded-lg border border-slate-200 p-2.5 text-sm"
+            open={availability.recommendation.availableDrivers === 0 || undefined}>
+            <summary className="cursor-pointer font-medium text-slate-700">Unavailable drivers ({unavailableDrivers.length})</summary>
+            <ul className="mt-2 space-y-1 text-slate-700">
+              {unavailableDrivers.map(driver => <li key={driver.id}>
+                {driver.name}{driver.issue && " · " + resourceIssues[driver.issue]}
+              </li>)}
+            </ul>
+          </details>}
           <section className={"space-y-2 rounded-lg p-3 text-sm " + (availability.recommendation.choices.length ? "bg-teal-50" : "bg-amber-50")}>
             <h3 className="font-semibold">{availability.recommendation.choices.length ? "Suggested vehicles" : "Staffing shortage"}</h3>
             <p>{availability.recommendation.availableDrivers} available drivers · {availability.recommendation.availableVehicles} available vehicles</p>
@@ -106,7 +99,6 @@ export function DispatchEditor({ job }: { job: DispatchJob }) {
                 key: "suggested-" + nextPair.current++, driverId: "", vehicleId: vehicle.id,
               }));
               setPairs(suggested);
-              setMessage("");
             }}>Use vehicles in assignment draft</button>}
           </section>
           {pairs.map((pair, index) => (
@@ -115,12 +107,12 @@ export function DispatchEditor({ job }: { job: DispatchJob }) {
               <div className="grid items-end gap-3 lg:grid-cols-[1fr_1fr_auto]">
                 <DriverSelector options={availability.resources.drivers.filter(option =>
                   option.id === pair.driverId || !pairs.some(item => item.driverId === option.id))}
-                  value={pair.driverId} onChange={value => updatePair(pair.key, "driverId", value)} />
+                  groupAvailability value={pair.driverId} onChange={value => updatePair(pair.key, "driverId", value)} />
                 <VehicleSelector options={availability.resources.vehicles.filter(option =>
                   option.id === pair.vehicleId || !pairs.some(item => item.vehicleId === option.id))}
-                  value={pair.vehicleId} onChange={value => updatePair(pair.key, "vehicleId", value)} />
+                  groupAvailability value={pair.vehicleId} onChange={value => updatePair(pair.key, "vehicleId", value)} />
                 <button type="button" className={secondary} onClick={() => {
-                  setPairs(current => current.filter(item => item.key !== pair.key)); setMessage("");
+                  setPairs(current => current.filter(item => item.key !== pair.key));
                 }}>Remove pair</button>
               </div>
             </fieldset>
@@ -139,12 +131,11 @@ export function DispatchEditor({ job }: { job: DispatchJob }) {
           )}
         </>}
         {error && <p role="alert" className="text-sm font-medium text-red-700">{error}</p>}
-        {message && <p role="status" className="text-sm font-medium text-teal-800">{message}</p>}
-        <div>
-          <button type="submit" className={primary} disabled={!!pairs.length && (!availability || incomplete || !!conflict)}>
+        {hasInterval && <div>
+          <button type="submit" className={primary} disabled={!hasInterval || (!!pairs.length && (!availability || incomplete || !!conflict))}>
             {pending && operation === "save" ? "Saving..." : pairs.length ? "Save assignments" : "Save schedule without assignments"}
           </button>
-        </div>
+        </div>}
       </fieldset>
     </form>
   );

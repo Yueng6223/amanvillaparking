@@ -3,37 +3,26 @@
 import { revalidatePath } from "next/cache";
 import { checkAccess } from "@/lib/auth/authorize";
 import { formText, isUuid } from "@/lib/admin-bookings/input";
-import { readDispatchResources } from "@/lib/resources/dispatch";
-import { resourceInterval, resourceIssues, type ResourceIssue } from "@/lib/resources/model";
+import { dispatchAvailability } from "@/lib/dispatch/availability";
+import { resourceIssues, type ResourceIssue } from "@/lib/resources/model";
 import type { Availability, DispatchJob } from "@/lib/dispatch/model";
-import { recommendVehicles } from "@/lib/dispatch/recommendation";
 
-export async function checkDispatch(id: string, start: string, end: string): Promise<{ result?: Availability; error?: string }> {
+export async function checkDispatch(id: string, version: string): Promise<{ result?: Availability; error?: string }> {
   const { status, client } = await checkAccess("admin");
   if (status !== 200) return { error: "Active admin access is required." };
-  const interval = resourceInterval(start, end);
-  if (!isUuid(id) || !interval) return { error: "Enter a scheduled pickup and a later expected end time." };
-  const [record, resources] = await Promise.all([
-    client.rpc("admin_dispatch_job", { p_job: id }),
-    readDispatchResources(client, interval, { excludeJobId: id }),
-  ]);
-  if (record.error || !record.data || !resources) return { error: "Availability could not be loaded. Try again." };
+  if (!isUuid(id) || !version) return { error: "Invalid shuttle job." };
+  const record = await client.rpc("admin_dispatch_job", { p_job: id });
+  if (record.error || !record.data) return { error: "Availability could not be loaded. Try again." };
   const job = record.data as DispatchJob;
   if (!job.editable) return { error: "This job can no longer be scheduled." };
-  const choices = resources.vehicles.filter(item => !item.issue).map(vehicle => ({
-    id: vehicle.id, name: vehicle.name, seats: vehicle.passenger_capacity ?? 0, luggage: vehicle.large_suitcase_capacity ?? 0,
-  }));
-  return { result: {
-    resources, passengers: job.passengers, suitcases: job.suitcases,
-    recommendation: recommendVehicles(choices, resources.drivers.filter(item => !item.issue).length, job.passengers, job.suitcases),
-  } };
+  if (job.version !== version) return { error: "This job changed. Reload it before checking availability." };
+  return dispatchAvailability(client, job);
 }
 
 export async function saveDispatch(id: string, version: string, form: FormData): Promise<{ error?: string; message?: string }> {
   const { status, client } = await checkAccess("admin");
   if (status !== 200) return { error: "Active admin access is required." };
-  const interval = resourceInterval(formText(form, "start"), formText(form, "end"));
-  if (!isUuid(id) || !version || !interval) return { error: "Enter a scheduled pickup and a later expected end time." };
+  if (!isUuid(id) || !version) return { error: "Invalid shuttle job." };
   const drivers = form.getAll("driverId");
   const vehicles = form.getAll("vehicleId");
   if (drivers.length !== vehicles.length || drivers.length > 100
@@ -44,11 +33,12 @@ export async function saveDispatch(id: string, version: string, form: FormData):
   const reason = formText(form, "reason");
   if (reason.length > 500) return { error: "Enter an override reason of no more than 500 characters." };
   const { error } = await client.rpc("admin_save_dispatch", {
-    p_job: id, p_version: version, p_start: interval.start, p_end: interval.end,
+    p_job: id, p_version: version,
     p_pairs: drivers.map((driver_id, index) => ({ driver_id, vehicle_id: vehicles[index] })),
     p_override: formText(form, "override") === "on" ? reason : null,
   });
   if (error) {
+    if (error.code === "RT004") return { error: "Set a requested pickup and an active route in the booking before assigning resources." };
     if (error.code === "DS004") {
       const [kind, issue] = (error.details ?? "").split(":");
       const label = kind === "vehicle" ? "Vehicle" : "Driver";

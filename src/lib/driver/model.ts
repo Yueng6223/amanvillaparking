@@ -1,13 +1,13 @@
 export const progressLabels = {
-  assigned: "Assigned", on_the_way: "On the Way", arrived: "Arrived",
-  passenger_picked_up: "Passenger Picked Up", completed: "Completed",
+  assigned: "Assigned", on_the_way: "In progress", arrived: "In progress",
+  passenger_picked_up: "In progress", completed: "Completed",
 } as const;
 export type DriverProgress = keyof typeof progressLabels;
 export type TripState = "active" | "completed" | "reassigned" | "cancelled" | "unavailable";
 export type ScheduleView = "today" | "tomorrow" | "week";
 
-export const progressNext: Record<DriverProgress, DriverProgress | null> = {
-  assigned: "on_the_way", on_the_way: "arrived", arrived: "passenger_picked_up",
+export const progressNext: Record<DriverProgress, "on_the_way" | "completed" | null> = {
+  assigned: "on_the_way", on_the_way: "completed", arrived: "completed",
   passenger_picked_up: "completed", completed: null,
 };
 
