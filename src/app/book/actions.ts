@@ -8,6 +8,7 @@ import { authCookieOptions } from "@/lib/auth/config";
 import { createPrivilegedClient, supabaseServerSecret } from "@/lib/auth/privileged-client";
 import { activeShuttleRoutes } from "@/lib/booking/route-catalog";
 import { validateBooking, type Booking } from "@/lib/booking/validation";
+import type { BookingQuote } from "@/lib/booking/pricing";
 import { confirmationPath, receiptCookie } from "@/lib/booking/receipt";
 
 function fingerprint(value: string) {
@@ -43,30 +44,45 @@ export async function reviewBooking(form: FormData) {
   if (!result.ok) return result;
   const booking = result.booking;
   try {
-    const { data, error } = await createPrivilegedClient().rpc("check_guest_parking", {
+    const client = createPrivilegedClient();
+    const { data: check, error: checkError } = await client.rpc("check_guest_parking", {
       p_type: booking.type, p_start: booking.start, p_end: booking.end,
       p_spaces: booking.vehicles.length, p_rate_key: await rateKey(),
     });
-    if (error) console.error("Guest parking check failed", { code: error.code });
-    if (data?.status === "limited") return { ok: false, error: "limited" } as const;
-    return { ok: true, booking, available: typeof data?.available === "boolean" ? data.available : null } as const;
+    if (checkError) return { ok: false, error: "unavailable" } as const;
+    if (check?.status === "limited") return { ok: false, error: "limited" } as const;
+    if (check?.available === false) return { ok: false, error: "capacity" } as const;
+    const { data, error } = await client.rpc("preview_booking_quote", {
+      p_type: booking.type, p_start: booking.start, p_end: booking.end, p_spaces: booking.vehicles.length,
+      p_departure_route: booking.departure?.routeId ?? null, p_return_route: booking.return?.routeId ?? null, p_customer: true,
+    });
+    if (error?.code === "PR001") return { ok: false, error: "pricing" } as const;
+    if (error?.code === "PR005") return { ok: false, error: "routeFare" } as const;
+    if (error || !data?.quote) return { ok: false, error: "unavailable" } as const;
+    if (!data.available) return { ok: false, error: "capacity" } as const;
+    return { ok: true, booking, quote: data.quote as BookingQuote, available: true } as const;
   } catch {
-    return { ok: true, booking, available: null } as const;
+    return { ok: false, error: "unavailable" } as const;
   }
 }
 
-export async function submitBooking(form: FormData) {
+export async function submitBooking(form: FormData, reviewedQuote: BookingQuote) {
   const key = form.get("submissionKey");
   if (isSpam(form) || typeof key !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(key)) {
     return { ok: false, error: "invalid" } as const;
   }
   const result = validateBooking(form, Date.now(), true, await bookingRoutes(form));
   if (!result.ok) return result;
+  if (!reviewedQuote || typeof reviewedQuote !== "object") return { ok: false, error: "quoteChanged" } as const;
 
   try {
     const { data, error } = await createPrivilegedClient().rpc("submit_guest_booking", {
-      p_key: key, p_data: { ...result.booking, departure: shuttlePayload(result.booking.departure), return: shuttlePayload(result.booking.return) }, p_rate_key: await rateKey(), p_phone_key: fingerprint(result.booking.phone),
+      p_key: key, p_data: { ...result.booking, reviewedQuote, departure: shuttlePayload(result.booking.departure), return: shuttlePayload(result.booking.return) }, p_rate_key: await rateKey(), p_phone_key: fingerprint(result.booking.phone),
     });
+    if (error?.code === "AV001") return { ok: false, error: "capacity" } as const;
+    if (error?.code === "PR001") return { ok: false, error: "pricing" } as const;
+    if (error?.code === "PR005") return { ok: false, error: "routeFare" } as const;
+    if (error?.code === "PR002") return { ok: false, error: "quoteChanged" } as const;
     if (error) console.error("Guest booking submission failed", { code: error.code });
     if (data?.status === "limited" || data?.status === "conflict" || data?.status === "duplicate") {
       return { ok: false, error: data.status as "limited" | "conflict" | "duplicate" } as const;

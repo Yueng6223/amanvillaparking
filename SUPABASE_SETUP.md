@@ -29,6 +29,8 @@ Run the SQL files in filename order:
 15. `supabase/migrations/202611230015_route_based_dispatch.sql`
 16. `supabase/migrations/202611230016_guest_shuttle_flight_numbers.sql`
 17. `supabase/migrations/202611230017_driver_trip_start_end.sql`
+18. `supabase/migrations/202611240018_booking_availability_pricing.sql`
+19. `supabase/migrations/202611240019_shuttle_route_fares.sql`
 
 You can run each file in the Supabase SQL Editor. Confirm there are no red errors. Do not mark it complete until every statement reports success.
 
@@ -240,3 +242,27 @@ after assignment, dispatch shows the proposed interval and keeps the existing re
 until staff save updated assignments. A legacy job without a saved interval needs an active
 route and requested pickup before it can be assigned. New managed jobs keep their route
 settings even if the route is later edited or disabled.
+
+## Booking availability and pricing
+
+Migration 018 adds the aggregate booking calendar, rates and discounts, and append-only booking quote revisions. Migration 019 adds a fare for each directional shuttle route. Neither migration backfills or recalculates saved booking quotes. Existing routes start without a fare because the former shared rates cannot determine the correct fare for each route.
+
+Test on a local or staging database first. After approval to update the live project, verify which migrations are already applied and take a backup. If the project is through 017, apply 018, then 019. If 018 is already applied, only apply 019. In the correct project's Supabase SQL Editor, run each pending file in order with its complete contents between `begin;` and `commit;`. A SQL Editor run does not record the migration in CLI history. Verify the schema first and use the project's established history-reconciliation process before any later CLI push.
+
+Run this read-only check after applying 019. All columns should be true.
+
+```sql
+select
+  to_regclass('public.booking_rates') is not null as rates_table,
+  to_regclass('public.long_stay_discounts') is not null as discounts_table,
+  to_regclass('public.booking_price_snapshots') is not null as snapshots_table,
+  to_regprocedure('public.booking_calendar(date,public.parking_type)') is not null as calendar_rpc,
+  to_regprocedure('public.preview_booking_quote(public.parking_type,timestamptz,timestamptz,integer,uuid,uuid,boolean,boolean)') is not null
+    as quote_rpc,
+  exists (select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'shuttle_routes' and column_name = 'fare_myr') as route_fare;
+```
+
+Deploy the matching application build, sign in as an admin, and open **Settings → Pricing & Discounts** to enter the two daily parking rates and any long-stay discount tiers. Then open **Shuttle Routes → Edit** for each directional route and set its **Fare per trip (MYR)**. Enter zero only when a service is intentionally free. An unpriced route cannot be included on a new booking. In staging, compare the quoted parking days, discount, and total for the same customer and admin inputs, including routes with different outbound and inbound fares.
+
+The calendar uses each local day's peak occupancy and lowest remaining capacity. Review checks the full selected interval. Both dates count for billing, including a checkout at midnight. Only the parking subtotal is discounted, and half-sen discounts round up to the nearest sen. An admin edit to a pricing input creates a new quote revision for a priced booking. The original quote, existing payments, manually adjusted amounts due, and unpriced historical bookings are preserved.

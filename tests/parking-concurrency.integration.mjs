@@ -61,6 +61,7 @@ test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, and
       await client.query("set role authenticated; set statement_timeout = '10s';");
       await client.query("select set_config('request.jwt.claim.sub', $1, false)", [admin]);
     }
+    await first.query("select public.admin_save_booking_rates('10.05', '7.50')");
     await first.query("select public.admin_set_parking_capacity('covered', '2035-01-01', 1)");
     async function create(plate, start, end) {
       const input = { name: "Test guest", phone: "+60123456789", type: "covered", start, end, vehicles: [{ plate, model: "Myvi" }] };
@@ -122,7 +123,7 @@ test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, and
     const { rows: [{ id: driver }] } = await first.query("select public.admin_save_driver(null,'Concurrent driver',null,'RACE-1',true) as id");
     const { rows: [{ id: vehicle }] } = await first.query("select public.admin_save_shuttle_vehicle(null,'Concurrent van','RACE1','Van',8,5,true) as id");
     for (let day = 0; day < 7; day++) await first.query("select public.admin_save_driver_shift($1,null,$2,'00:00','24:00',null,null,true)", [driver, day]);
-    await first.query(`update public.shuttle_routes set estimated_duration_minutes = 110
+    await first.query(`update public.shuttle_routes set estimated_duration_minutes = 110, fare_myr = 12.10
       where origin = (select id from public.shuttle_locations where name = 'AmanVilla Parking')
         and destination = (select id from public.shuttle_locations where name = 'KLIA T2')`);
     async function shuttle(plate, requested = "2035-01-05T23:00+08") {

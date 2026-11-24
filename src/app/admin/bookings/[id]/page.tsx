@@ -1,3 +1,5 @@
+import { PriceBreakdown } from "@/components/booking-availability";
+import type { BookingQuote } from "@/lib/booking/pricing";
 import { PaymentSection } from "@/app/admin/payments/payment-section";
 import type { PaymentSummary } from "@/lib/payments/model";
 import { malaysiaDate } from "@/lib/parking/calendar";
@@ -123,15 +125,17 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
   if (id === "new") return <>{back}<PageHeader title="New booking" description="Record a pending request. Enter dates and times in Malaysia time." /><BookingEditor routes={await activeShuttleRoutes().catch(() => [])} /></>;
   if (!isUuid(id)) notFound();
 
-  const [{ data, error }, payment, routes] = await Promise.all([
+  const [{ data, error }, payment, routes, quotes] = await Promise.all([
     client.rpc("admin_booking_detail", { p_id: id }),
     client.rpc("admin_booking_payments", { p_booking: id }),
     activeShuttleRoutes().catch(() => []),
+    client.from("booking_price_snapshots").select("revision,quote,quoted_at").eq("booking_id", id).order("revision", { ascending: false }).limit(1),
   ]);
   if (error) return <>{back}<p role="alert">This booking could not be loaded. Refresh to try again.</p></>;
   if (!data) notFound();
   const detail = data as BookingDetail;
   const { booking } = detail;
+  const latestQuote = quotes.data?.[0] as { revision: number; quote: BookingQuote; quoted_at: string } | undefined;
   const editable = ["draft", "pending_confirmation", "confirmed"].includes(booking.status);
   return (
     <>
@@ -145,6 +149,11 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
         <BookingOverview detail={detail} />
         <BookingOperations detail={{ booking, staffing: detail.staffing }} key={"actions-" + booking.updated_at} />
         <ShuttleOverview detail={detail} />
+        {latestQuote && <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+          <h2 className="font-semibold">Saved booking quote</h2>
+          <p className="text-sm text-slate-600">Revision {latestQuote.revision} · {displayDate(latestQuote.quoted_at)}</p>
+          <PriceBreakdown quote={latestQuote.quote} />
+        </section>}
         <PaymentSection booking={id} summary={payment.error ? null : payment.data as PaymentSummary | null} today={malaysiaDate(new Date())} />
         {editable && <details className="rounded-xl border border-slate-200 bg-white p-4" key={"editor-" + booking.updated_at}>
           <summary className="cursor-pointer font-semibold">Edit booking details</summary>

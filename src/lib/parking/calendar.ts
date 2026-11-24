@@ -59,3 +59,11 @@ export function segmentTime(timestamp: string, day: string) {
   const date = new Date(timestamp);
   return malaysiaDate(date) !== day ? "24:00" : localTime.format(date);
 }
+
+export type CalendarDay = { day: string; remaining: number; percent: number; closed: boolean };
+
+export function bookingDayTone(day: CalendarDay) {
+  if (day.closed || day.percent >= 99) return "closed";
+  if (day.percent < 50) return "low";
+  return day.percent > 85 ? "high" : "medium";
+}

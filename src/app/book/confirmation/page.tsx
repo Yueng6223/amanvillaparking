@@ -21,7 +21,6 @@ async function Confirmation() {
         <h1 className="text-2xl font-semibold">{t.received}</h1>
         <p className="text-sm">{t.reference} <strong className="ml-2 text-lg tabular-nums">{match[2]}</strong></p>
         <p>{t.next}</p>
-        <p className="text-sm text-slate-600">{t.guarantee}</p>
         <Link href="/book" className="inline-block font-medium text-teal-800 underline">{t.another}</Link>
       </div>
     </Card>

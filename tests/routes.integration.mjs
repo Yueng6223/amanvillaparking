@@ -87,6 +87,9 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const dispatchResourceRequests = [];
   const operationsRequests = [];
   const parkingRequests = [];
+  const quote = { type: "covered", days: 2, spaces: 1, currency: "MYR", daily: "10.05", parking: "20.10",
+    discountId: null, minDays: null, maxDays: null, percentage: "0", discount: "0.00",
+    departure: null, returning: null, total: "20.10" };
   const auth = createServer(async (request, response) => {
     const role = Object.keys(tokens).find(key => request.headers.authorization === `Bearer ${tokens[key]}`);
     response.setHeader("Content-Type", "application/json");
@@ -97,6 +100,10 @@ test("production routes enforce authorization and private caching", { timeout: 3
       bookingRequests.push(JSON.parse(Buffer.concat(chunks).toString()));
       response.end(JSON.stringify(request.url.endsWith("check_guest_parking")
         ? { status: "ok", available: true } : { status: "ok", reference: "AV-2611-001234" }));
+    } else if (request.url === "/rest/v1/rpc/preview_booking_quote") {
+      response.end(JSON.stringify({ quote, available: true }));
+    } else if (request.url === "/rest/v1/rpc/booking_calendar") {
+      response.end(JSON.stringify([{ day: "2033-01-01", remaining: 97, percent: 3, closed: false }]));
     } else if (request.url === "/auth/v1/token?grant_type=password") {
       loginRequests++;
       response.end(JSON.stringify({
@@ -289,6 +296,21 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const publicBook = await get("/book");
   assert.equal(publicBook.status, 200);
   const bookingHtmlPublic = await publicBook.text();
+  function assertParkingReservation(html) {
+    assert.match(html, /Parking availability/);
+    assert.match(html, /Select your check-in date/);
+    assert.match(html, /Parking dates and times/);
+    assert.match(html, /Billable parking days/);
+    for (const name of ["startDate", "startTime", "endDate", "endTime"]) {
+      assert.equal([...html.matchAll(new RegExp(`<(?:input|select)[^>]*name="${name}"`, "g"))].length, 1, name);
+    }
+  }
+  assertParkingReservation(bookingHtmlPublic);
+  assert.match(bookingHtmlPublic, /<dialog[^>]*aria-labelledby="booking-review-heading"/);
+  assert.doesNotMatch(bookingHtmlPublic, /Availability is subject to staff confirmation/);
+  const aggregate = await get("/api/book/availability?type=covered&month=2033-01");
+  assert.equal(aggregate.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await aggregate.json(), [{ day: "2033-01-01", remaining: 97, percent: 3, closed: false }]);
   assert.match(bookingHtmlPublic, /<select[^>]*name="startTime"/);
   assert.match(bookingHtmlPublic, /<option value="10:30">10:30<\/option>/);
   assert.doesNotMatch(bookingHtmlPublic, /<option value="10:15">/);
@@ -305,7 +327,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   async function bookingAction(name) {
     const [action] = Object.entries(manifest.node).find(([, item]) => item.exportedName === name);
     return fetch(origin + "/book", {
-      method: "POST", redirect: "manual", body: await encodeReply([form]),
+      method: "POST", redirect: "manual", body: await encodeReply(name === "submitBooking" ? [form, quote] : [form]),
       headers: { Origin: origin, "Next-Action": action, Accept: "text/x-component" },
     });
   }
@@ -474,7 +496,8 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.equal(operationsRequests.at(-1).p_day, "2033-01-04");
   assert.doesNotMatch(await (await get(operationsPath, "driver")).text(), /Planner airport fixture/);
   const newBooking = await (await get("/admin/bookings/new", "admin")).text();
-  assert.match(newBooking, /Create pending booking/);
+  assertParkingReservation(newBooking);
+  assert.match(newBooking, />Review<\/button>/);
   assert.match(newBooking, /<select[^>]*name="spaces"/);
   assert.doesNotMatch(newBooking, /name="(?:departure|return)\.(?:scheduled|expectedEnd)"/);
   const driverBooking = await get("/admin/bookings/" + managedBooking, "driver");
@@ -495,6 +518,14 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.deepEqual(adminBookingRequests, []);
   adminBookingForm.append("plate", "XYZ456");
   adminBookingForm.append("model", "Vios");
+  const [reviewAdminAction] = Object.entries(references.node).find(([, record]) => record.exportedName === "reviewAdminBooking");
+  const postAdminReview = async role => fetch(origin + "/admin/bookings/new", {
+    method: "POST", redirect: "manual", body: await encodeReply([adminBookingForm]),
+    headers: { Origin: origin, "Next-Action": reviewAdminAction, Accept: "text/x-component", cookie: sessionCookie(role) },
+  });
+  assert.match(await (await postAdminReview("driver")).text(), /Active admin access is required/);
+  assert.match(await (await postAdminReview("admin")).text(), /"total":"20.10"/);
+  adminBookingForm.set("reviewedQuote", JSON.stringify(quote));
   assert.match((await postAdminBooking()).headers.get("x-action-redirect"), /\/admin\/bookings\//);
   assert.deepEqual(adminBookingRequests[0].p_data.vehicles, [
     { id: null, plate: "ABC123", model: "Myvi" }, { id: null, plate: "XYZ456", model: "Vios" },
@@ -639,12 +670,14 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const routeRow = routesPage.match(/<li[^>]*>(?:(?!<li[ >]).)*Route origin fixture(?:(?!<li[ >]).)*?<\/li>/s);
   assert.ok(routeRow, "Saved route row is missing");
   assert.match(routeRow[0], /Duration.*25.*Buffer.*10/s);
+  assert.match(routeRow[0], /Fare not set/);
   assert.match(routeRow[0], /aria-label="Active: Route origin fixture to Route destination fixture"/);
   assert.match(routeRow[0], /aria-expanded="false"/);
-  assert.doesNotMatch(routeRow[0], /name="(?:duration|buffer)"/);
+  assert.doesNotMatch(routeRow[0], /name="(?:duration|buffer|fare)"/);
   const editTiming = new FormData();
   editTiming.set("duration", "40");
   editTiming.set("buffer", "5");
+  editTiming.set("fare", "32.50");
   async function sendRouteAction(name, input) {
     const [action] = Object.entries(references.node).find(([, record]) => record.exportedName === name);
     return (await fetch(origin + "/admin/routes", {
@@ -652,7 +685,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
       headers: { Origin: origin, "Next-Action": action, Accept: "text/x-component", cookie: sessionCookie("admin") },
     })).text();
   }
-  assert.match(await sendRouteAction("saveRouteTiming", editTiming), /Changes saved/);
+  assert.match(await sendRouteAction("saveRouteSettings", editTiming), /Changes saved/);
   assert.match(await sendRouteAction("setRouteActive", false), /Changes saved/);
-  assert.deepEqual(routeUpdates, [{ estimated_duration_minutes: 40, buffer_minutes: 5 }, { is_active: false }]);
+  assert.deepEqual(routeUpdates, [{ estimated_duration_minutes: 40, buffer_minutes: 5, fare_myr: "32.50" }, { is_active: false }]);
 });

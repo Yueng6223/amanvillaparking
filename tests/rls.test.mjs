@@ -36,6 +36,9 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
       ('${id(3)}', 'driver', 'Driver B', 'b@example.test', null),
       ('${id(4)}', 'customer', 'Guest A', 'guest-a@example.test', '+601111'),
       ('${id(5)}', 'customer', 'Guest B', 'guest-b@example.test', '+602222');
+    insert into public.booking_rates values (1, 10.05, 7.50, 12.10, 9.20);
+    update public.shuttle_routes set fare_myr = case
+      when origin = (select id from public.shuttle_locations where name = 'AmanVilla Parking') then 12.10 else 9.20 end;
     insert into public.drivers (id, profile_id, licence_number) values
       ('${id(12)}', '${id(2)}', 'A'), ('${id(13)}', '${id(3)}', 'B');
     insert into public.driver_working_hours (driver_id, day_of_week, start_time, end_time)
@@ -69,8 +72,8 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
 
   async function addRoute(destination, minutes, buffer = 0) {
     const [{ id }] = await rows("insert into public.shuttle_locations(name) values ($1) returning id", [destination]);
-    await rows(`insert into public.shuttle_routes(origin,destination,estimated_duration_minutes,buffer_minutes)
-      select id,$1,$2,$3 from public.shuttle_locations where name = 'AmanVilla Parking'`, [id, minutes, buffer]);
+    await rows(`insert into public.shuttle_routes(origin,destination,estimated_duration_minutes,buffer_minutes,fare_myr)
+      select id,$1,$2,$3,12.10 from public.shuttle_locations where name = 'AmanVilla Parking'`, [id, minutes, buffer]);
     return { origin: "AmanVilla Parking", destination };
   }
 
@@ -183,7 +186,11 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     });
     await assert.rejects(rows(`select public.admin_save_dispatch(id, updated_at, '2027-01-01 10:00+08',
       '2027-01-01 10:29+08', '[]'::jsonb, null) from public.shuttle_jobs where id = $1`, [job.id]), { code: "42883" });
-    await rows("update public.shuttle_routes set is_active = false, estimated_duration_minutes = 40 where id = $1", [route.id]);
+    const savedFare = () => rows("select quote->>'departure' as fare from public.booking_price_snapshots where booking_id = $1", [booking.id]);
+    assert.deepEqual(await savedFare(), [{ fare: "12.10" }]);
+    await rows("update public.shuttle_routes set is_active = false, estimated_duration_minutes = 40, fare_myr = 40 where id = $1", [route.id]);
+    assert.deepEqual(await savedFare(), [{ fare: "12.10" }]);
+    assert.ok((await rows("select id from public.audit_logs where table_name = 'shuttle_routes' and record_id = $1 and new_data->>'fare_myr' = '40.00'", [route.id])).length);
     const [{ detail: plan }] = await rows("select public.admin_dispatch_job($1) as detail", [job.id]);
     assert.equal(Date.parse(plan.dispatch_start), Date.parse(draft.departure.pickup));
     assert.equal(Date.parse(plan.dispatch_end), Date.parse(draft.departure.pickup) + 30 * 60_000);
@@ -354,7 +361,7 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     const reverse = key => rows("select public.admin_reverse_payment($1, $2, 'Correction')", [booking, id(key)]);
     const changeTotal = (total, reason = null) => rows("select public.admin_set_booking_total($1,$2,$3)", [booking, total, reason]);
     await assert.rejects(changeTotal("0.301"), { code: "PM001" });
-    await changeTotal("0.30");
+    await changeTotal("0.30", "Fixture adjustment");
     await assert.rejects(changeTotal("0.40"), { code: "PM003" });
     await assert.rejects(record(90, "payment", "-1"), { code: "PM001" });
     await record(91, "deposit", "0.10", "e_wallet");
@@ -384,8 +391,7 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     assert.equal((await sum()).net, "0.10");
     assert.equal((await sum()).state, "partially_paid");
     const [{ data: outstanding }] = await rows("select public.admin_outstanding_balances() as data");
-    assert.equal(outstanding.total, "0.20");
-    assert.equal(outstanding.records[0].id, booking);
+    assert.equal(outstanding.records.find(record => record.id === booking).balance, "0.20");
     await assert.rejects(reverse(92), { code: "PM004" });
     await reverse(93);
     assert.equal((await sum()).net, "0.30");
@@ -763,5 +769,131 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     await rows("update public.user_profiles set is_active = false where id = $1", [id(1)]);
     await setDatabaseRole("authenticated", id(1));
     assert.deepEqual(await rows("select id from public.payments"), []);
+  });
+  await t.test("booking calendar publishes only aggregate peak occupancy in Malaysia time", async () => {
+    await db.exec("reset role; update public.parking_capacity_rules set capacity = 100");
+    for (const [index, percent] of [49, 50, 85, 86, 99, 100].entries()) {
+      const day = "2044-03-0" + (index + 1);
+      await rows(`insert into public.bookings(id, customer_profile_id, status, parking_type, parking_start_at, parking_end_at)
+        values ($1,$2,'confirmed','covered',$3,$4)`, [id(800 + index), id(4), day + "T22:00+08", day + "T23:30+08"]);
+      await rows(`insert into public.booking_vehicles(booking_id, registration_number)
+        select $1, 'AV' || n from generate_series(1, $2::integer) n`, [id(800 + index), percent]);
+    }
+    for (const [index, status] of ["cancelled", "rejected", "pending_confirmation"].entries()) {
+      await rows(`insert into public.bookings(id, customer_profile_id, status, parking_type, parking_start_at, parking_end_at, rejected_at, cancelled_at)
+        values ($1,$2,case when $3::text = 'rejected' then 'cancelled'::public.booking_status else $3::public.booking_status end,'covered','2044-03-02T21:00+08','2044-03-04T01:00+08',case when $3::text = 'rejected' then now() end,case when $3::text <> 'pending_confirmation' then now() end)`,
+      [id(810 + index), id(4), status]);
+      await rows("insert into public.booking_vehicles(booking_id, registration_number) values ($1,'TEST1')", [id(810 + index)]);
+    }
+    await setDatabaseRole("anon");
+    const calendar = async type => (await rows("select public.booking_calendar('2044-03-01',$1) as value", [type]))[0].value;
+    const covered = await calendar("covered");
+    assert.equal(covered.length, 31);
+    for (const [i, percent] of [49, 50, 85, 86, 99, 100].entries()) {
+      assert.deepEqual(covered[i], { day: "2044-03-0" + (i + 1), percent, remaining: 100 - percent, closed: percent >= 99 });
+    }
+    assert.equal((await calendar("uncovered"))[4].remaining, 100);
+    const check = async (start, end, spaces, customer) => (await rows(
+      "select public.preview_booking_quote('covered',$1,$2,$3,null,null,$4) as value", [start, end, spaces, customer],
+    ))[0].value.available;
+    assert.equal(await check("2044-03-02T22:00+08", "2044-03-04T22:30+08", 15, true), false);
+    assert.equal(await check("2044-03-02T22:00+08", "2044-03-04T22:30+08", 14, true), true);
+    assert.equal(await check("2044-03-05T22:00+08", "2044-03-05T22:30+08", 1, true), false);
+    assert.equal(await check("2044-03-05T22:00+08", "2044-03-05T22:30+08", 1, false), true);
+    await assert.rejects(rows("select * from public.booking_price_snapshots"), { code: "42501" });
+    await setDatabaseRole("service_role");
+    const draft = { name: "Capacity changed", phone: "+60129999999", type: "covered",
+      start: "2044-03-05T22:00+08", end: "2044-03-05T22:30+08", vehicles: [{ plate: "CAP99", model: "Myvi" }] };
+    await assert.rejects(rows("select public.submit_guest_booking($1,$2,'capacity-ip','capacity-phone')",
+      [id(880), JSON.stringify(draft)]), { code: "AV001" });
+    await db.exec("reset role");
+    assert.deepEqual(await rows("select id from public.bookings where submission_key = $1", [id(880)]), []);
+  });
+
+  await t.test("calendar-day quotes apply exact rates and one eligible parking discount", async () => {
+    await db.exec("reset role; update public.user_profiles set is_active = true where role = 'admin'; delete from public.booking_rates");
+    const route = async (from, to) => (await rows(`select r.id from public.shuttle_routes r
+      join public.shuttle_locations o on o.id = r.origin join public.shuttle_locations d on d.id = r.destination
+      where o.name = $1 and d.name = $2`, [from, to]))[0].id;
+    const outbound = await route("AmanVilla Parking", "KLIA T2");
+    const inbound = await route("KLIA T2", "AmanVilla Parking");
+    const quote = async (start, end, type = "covered", spaces = 1, departure = false, returning = false) =>
+      (await rows("select public.preview_booking_quote($1,$2,$3,$4,$5,$6,true,false)->'quote' as quote",
+        [type, start, end, spaces, departure ? outbound : null, returning ? inbound : null]))[0].quote;
+    const rates = () => rows("select public.admin_save_booking_rates('10.05','7.50')");
+    const rule = (min, max, percentage, active = true, tier = null, deleting = false) => rows(
+      "select public.admin_save_long_stay_discount($1,$2,$3,$4,$5,$6)", [tier, min, max, percentage, active, deleting]);
+    await setDatabaseRole("anon");
+    await assert.rejects(rates(), { code: "42501" });
+    await assert.rejects(quote("2044-01-01T00:00+08", "2044-01-01T00:30+08"), { code: "PR001" });
+    await setDatabaseRole("authenticated", id(4));
+    await assert.rejects(rule(1, null, "99"), { code: "42501" });
+    assert.deepEqual(await rows("select * from public.long_stay_discounts"), []);
+    assert.deepEqual(await rows("update public.shuttle_routes set fare_myr = 99 where id = $1 returning id", [outbound]), []);
+    await setDatabaseRole("authenticated", id(1));
+    await assert.rejects(rows("select public.admin_save_booking_rates('-1','7.50')"), { code: "PM001" });
+    await rates();
+    await rows("update public.shuttle_routes set fare_myr = null where id = $1", [outbound]);
+    await assert.rejects(quote("2044-03-01T00:00+08", "2044-03-01T00:30+08", "covered", 1, true), { code: "PR005" });
+    await rows("update public.shuttle_routes set fare_myr = 0 where id = $1", [outbound]);
+    assert.equal((await quote("2044-03-01T00:00+08", "2044-03-01T00:30+08", "covered", 1, true)).departure, "0.00");
+    await rows("update public.shuttle_routes set fare_myr = 12.10 where id = $1", [outbound]);
+    await assert.rejects(rule(7, 6, "5"), { code: "PR004" });
+    await assert.rejects(rule(1, null, "100.01"), { code: "PR004" });
+    await rule(1, 1, "0");
+    await rule(2, 3, "10");
+    await rule(3, 4, "15");
+    await rule(2, 2, "90", false);
+    await rule(7, 7, "50", false);
+    await rule(6, null, "100");
+    const [unused] = await rows("select id from public.long_stay_discounts where not active and min_days = 7");
+    await rule(null, null, null, false, unused.id, true);
+    assert.deepEqual(await rows("select id from public.long_stay_discounts where id = $1", [unused.id]), []);
+    await setDatabaseRole("anon");
+    const same = await quote("2044-03-01T00:00+08", "2044-03-01T00:30+08", "covered", 1, true, false);
+    assert.deepEqual([same.days, same.daily, same.percentage, same.departure, same.returning, same.total], [1, "10.05", "0.00", "12.10", null, "22.15"]);
+    const midnight = await quote("2044-02-29T15:30Z", "2044-02-29T16:30Z", "covered", 3);
+    assert.deepEqual([midnight.days, midnight.parking, midnight.percentage, midnight.discount, midnight.total], [2, "60.30", "10.00", "6.03", "54.27"]);
+    const year = await quote("2043-12-31T10:00+08", "2044-01-02T10:00+08", "covered", 1, false, true);
+    assert.deepEqual([year.days, year.percentage, year.discount, year.departure, year.returning, year.total], [3, "15.00", "4.52", null, "9.20", "34.83"]);
+    const leap = await quote("2044-02-28T10:00+08", "2044-03-02T10:00+08", "uncovered", 2, true, true);
+    assert.deepEqual([leap.days, leap.daily, leap.discount, leap.total], [4, "7.50", "9.00", "72.30"]);
+    const noTier = await quote("2044-01-01T10:00+08", "2044-01-05T10:00+08");
+    assert.equal(noTier.discountId, null);
+    const free = await quote("2044-01-01T10:00+08", "2044-01-06T10:00+08", "uncovered", 2, true, false);
+    assert.equal(free.total, "12.10");
+    await assert.rejects(quote("2044-01-02T10:00+08", "2044-01-01T10:00+08"), { code: "22023" });
+
+    const draft = { name: "Quoted guest", phone: "+60123333333", type: "covered", start: "2044-07-01T10:00+08",
+      end: "2044-07-02T10:00+08", vehicles: [{ plate: "QUOTE1", model: "Myvi" }] };
+    const expected = await quote(draft.start, draft.end);
+    await setDatabaseRole("service_role");
+    const submit = reviewedQuote => rows("select public.submit_guest_booking($1,$2,'quote-ip','quote-phone') as value",
+      [id(900), JSON.stringify({ ...draft, reviewedQuote, total_amount_myr: "0.01" })]);
+    await assert.rejects(submit({ ...expected, total: "0.01" }), { code: "PR002" });
+    const [{ value: receipt }] = await submit(expected);
+    await setDatabaseRole("authenticated", id(1));
+    const [booking] = await rows("select id, total_amount_myr::text as total from public.bookings where reference = $1", [receipt.reference]);
+    assert.equal(booking.total, expected.total);
+    const snapshots = () => rows("select revision, quote from public.booking_price_snapshots where booking_id = $1 order by revision", [booking.id]);
+    assert.deepEqual(await snapshots(), [{ revision: 1, quote: expected }]);
+    await assert.rejects(rule(null, null, null, false, expected.discountId, true), { code: "PR003" });
+    await rule(2, 3, "20", true, expected.discountId);
+    await rows("select public.admin_save_booking_rates('20','7.50')");
+    assert.deepEqual(await snapshots(), [{ revision: 1, quote: expected }]);
+    const update = data => rows(`select public.admin_save_booking(id, updated_at, $2) from public.bookings where id = $1`,
+      [booking.id, JSON.stringify(data)]);
+    await update({ ...draft, name: "Name correction" });
+    assert.equal((await snapshots()).length, 1);
+    await update({ ...draft, end: "2044-07-03T10:00+08" });
+    const revised = await snapshots();
+    assert.equal(revised.length, 2);
+    assert.deepEqual(revised[0].quote, expected);
+    assert.equal(revised[1].quote.total, "48.00");
+    assert.equal((await rows("select total_amount_myr::text as total from public.bookings where id = $1", [booking.id]))[0].total, "48.00");
+    assert.deepEqual(await rows("select total_amount_myr from public.bookings where id = $1", [id(24)]), [{ total_amount_myr: null }]);
+    assert.ok((await rows("select id from public.audit_logs where table_name = 'booking_rates' and actor_profile_id = $1", [id(1)])).length);
+    assert.ok((await rows("select id from public.audit_logs where table_name = 'long_stay_discounts' and actor_profile_id = $1", [id(1)])).length);
+    await assert.rejects(rows("update public.booking_price_snapshots set quote = '{}'"), { code: "42501" });
   });
 });
