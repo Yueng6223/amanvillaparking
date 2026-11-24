@@ -1,5 +1,6 @@
 import type { ShuttleRoute } from "./routes";
 export const maxSpaces = 10;
+export const departureOrigin = "AmanVilla Parking";
 export type Language = "en" | "ms";
 
 type ErrorCode = "customer" | "parking" | "vehicles" | "departure" | "return" | "order" | "terms" | "invalid";
@@ -61,7 +62,8 @@ function shuttle(form: FormData, direction: "departure" | "return", start: strin
   if (choice === "no") return null;
   const origin = text(form, direction + "Origin");
   const destination = text(form, direction + "Destination");
-  const route = routes.find(candidate => candidate.origin.id === origin && candidate.destination.id === destination);
+  const route = routes.find(candidate => candidate.destination.id === destination
+    && (direction === "departure" ? candidate.origin.name === departureOrigin : candidate.origin.id === origin));
   const pickup = localTime(readDateTime(key => form.get(key), direction + "Pickup"));
   const passengers = integer(text(form, direction + "Passengers"), 1, 100);
   const suitcases = integer(text(form, direction + "Suitcases"), 0, 100);

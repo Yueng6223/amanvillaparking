@@ -104,6 +104,11 @@ test("production routes enforce authorization and private caching", { timeout: 3
       response.end(JSON.stringify({ quote, available: true }));
     } else if (request.url === "/rest/v1/rpc/booking_calendar") {
       response.end(JSON.stringify([{ day: "2033-01-01", remaining: 97, percent: 3, closed: false }]));
+    } else if (request.url.startsWith("/rest/v1/shuttle_routes?") && request.headers.apikey === "sb_secret_booking_test") {
+      response.end(JSON.stringify([{ ...routeFixture,
+        origin: { id: routeFixture.origin, name: "AmanVilla Parking", is_airport: false },
+        destination: { id: routeFixture.destination, name: "KLIA T2", is_airport: true },
+      }]));
     } else if (request.url === "/auth/v1/token?grant_type=password") {
       loginRequests++;
       response.end(JSON.stringify({
@@ -519,6 +524,10 @@ test("production routes enforce authorization and private caching", { timeout: 3
   adminBookingForm.append("plate", "XYZ456");
   adminBookingForm.append("model", "Vios");
   const [reviewAdminAction] = Object.entries(references.node).find(([, record]) => record.exportedName === "reviewAdminBooking");
+  for (const [key, value] of Object.entries({
+    "departure.enabled": "on", "departure.origin": "KLIA T1", "departure.destination": "KLIA T2",
+    "departure.requested": "2033-01-03T08:00", "departure.passengers": "1", "departure.suitcases": "0",
+  })) adminBookingForm.set(key, value);
   const postAdminReview = async role => fetch(origin + "/admin/bookings/new", {
     method: "POST", redirect: "manual", body: await encodeReply([adminBookingForm]),
     headers: { Origin: origin, "Next-Action": reviewAdminAction, Accept: "text/x-component", cookie: sessionCookie(role) },
@@ -531,6 +540,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
     { id: null, plate: "ABC123", model: "Myvi" }, { id: null, plate: "XYZ456", model: "Vios" },
   ]);
   const [driverAction] = Object.entries(references.node).find(([, record]) => record.exportedName === "saveTripUpdate");
+  assert.equal(adminBookingRequests[0].p_data.departure.origin, "AmanVilla Parking");
   const progressForm = new FormData();
   progressForm.set("operation", "progress");
   progressForm.set("progress", "on_the_way");

@@ -1,4 +1,4 @@
-import { maxSpaces, readDateTime } from "@/lib/booking/validation";
+import { departureOrigin, maxSpaces, readDateTime } from "@/lib/booking/validation";
 import { operationLabels, parkingLabels, paymentLabels, sortLabels, staffingLabels, statusLabels, type Direction } from "./model";
 
 export function isUuid(value: string) {
@@ -47,13 +47,13 @@ function time(input: string) {
   return new Date(date.getTime() + 8 * 3600000).toISOString().slice(0, 19) === normalized ? date.toISOString() : null;
 }
 
-function readJob(form: FormData, direction: Direction) {
+function readJob(form: FormData, direction: Direction, fixedOrigin?: string) {
   const get = (key: string) => formText(form, direction + "." + key);
   const version = get("version") || null;
   if (get("enabled") !== "on") return { enabled: false, version } as const;
   const requestedRaw = readDateTime(key => form.get(key), direction + ".requested");
   const requested = time(requestedRaw);
-  const origin = get("origin");
+  const origin = fixedOrigin ?? get("origin");
   const destination = get("destination");
   const passengerInput = get("passengers");
   const suitcasesInput = get("suitcases");
@@ -104,7 +104,7 @@ export function bookingInput(form: FormData, isNew: boolean) {
       || (isNew && !vehicle.model) || vehicle.model.length > 80 || (vehicle.id !== null && !isUuid(vehicle.id)))) {
     return { error: isNew ? "Enter a different valid plate and a model for each vehicle." : "Enter a different valid plate for each vehicle." } as const;
   }
-  const departure = readJob(form, "departure");
+  const departure = readJob(form, "departure", isNew ? departureOrigin : undefined);
   const returning = readJob(form, "return");
   if (!departure || !returning) return { error: "Check the shuttle locations, times, and passenger and luggage counts." } as const;
   return { data: { type, start, end, name, phone, email: email || null, vehicles, departure, return: returning } } as const;

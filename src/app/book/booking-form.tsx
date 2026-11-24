@@ -7,7 +7,7 @@ import { DateTimeFields } from "@/components/date-time-fields";
 import { Card } from "@/components/ui";
 import { copy } from "@/lib/booking/copy";
 import { submissionStorageKey } from "@/lib/booking/receipt";
-import { maxSpaces, type Booking, type Language } from "@/lib/booking/validation";
+import { departureOrigin, maxSpaces, type Booking, type Language } from "@/lib/booking/validation";
 import type { ShuttleRoute } from "@/lib/booking/routes";
 import { reviewBooking, submitBooking } from "./actions";
 
@@ -34,9 +34,10 @@ function ShuttleFields({ direction, t, routes, onRouteChange, pickup }: {
   const [enabled, setEnabled] = useState(false);
   const [origin, setOrigin] = useState("");
   const [destination, setDestination] = useState("");
+  const fixedOrigin = direction === "departure";
   const origins = [...new Map(routes.map(route => [route.origin.id, route.origin])).values()]
     .sort((a, b) => a.name.localeCompare(b.name));
-  const destinations = routes.filter(route => route.origin.id === origin)
+  const destinations = routes.filter(route => fixedOrigin ? route.origin.name === departureOrigin : route.origin.id === origin)
     .sort((a, b) => a.destination.name.localeCompare(b.destination.name));
   const selected = destinations.find(route => route.destination.id === destination);
   function chooseShuttle(value: boolean) {
@@ -55,14 +56,15 @@ function ShuttleFields({ direction, t, routes, onRouteChange, pickup }: {
       {enabled && <>
         <div className={grid}>
           <Field label={t.origin}>
-            <select className={input} name={direction + "Origin"} value={origin} required onChange={event => {
-              setOrigin(event.target.value);
-              setDestination("");
-              onRouteChange("");
-            }}>
-              <option value="">{t.selectLocation}</option>
-              {origins.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-            </select>
+            {fixedOrigin ? <input className={input + " read-only:bg-slate-50"} value={departureOrigin} readOnly /> :
+              <select className={input} name={direction + "Origin"} value={origin} required onChange={event => {
+                setOrigin(event.target.value);
+                setDestination("");
+                onRouteChange("");
+              }}>
+                <option value="">{t.selectLocation}</option>
+                {origins.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+              </select>}
           </Field>
           <Field label={t.destination}>
             <select className={input} name={direction + "Destination"} value={destination} required
@@ -80,7 +82,7 @@ function ShuttleFields({ direction, t, routes, onRouteChange, pickup }: {
           <Field label={t.passengers}><input className={input} name={direction + "Passengers"} type="number" min="1" max="100" defaultValue="1" required /></Field>
           <Field label={t.suitcases}><input className={input} name={direction + "Suitcases"} type="number" min="0" max="100" defaultValue="0" required /></Field>
         </div>
-        {!routes.length && <p role="status" className="text-sm text-slate-600">{t.noRoutes}</p>}
+        {!(fixedOrigin ? destinations.length : routes.length) && <p role="status" className="text-sm text-slate-600">{t.noRoutes}</p>}
         <Field label={t.flight}><input className={input} name={direction + "Flight"} maxLength={12} placeholder="MH 123" /></Field>
         {(direction === "departure" || !selected || selected.origin.is_airport) && (
           <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">

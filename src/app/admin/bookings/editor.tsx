@@ -7,7 +7,7 @@ import { DateTimeFields } from "@/components/date-time-fields";
 import { Card } from "@/components/ui";
 import { localInputDate, displayDate, operationLabels, type BookingDetail, type BookingJob, type Direction, type Operation } from "@/lib/admin-bookings/model";
 import type { ShuttleRoute } from "@/lib/booking/routes";
-import { maxSpaces } from "@/lib/booking/validation";
+import { departureOrigin, maxSpaces } from "@/lib/booking/validation";
 import { changeBooking, reviewAdminBooking, saveBooking } from "./actions";
 
 const input = "mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
@@ -29,7 +29,9 @@ function ShuttleEdit({ job, direction, detail, routes, pickup = "", onRouteChang
   pickup?: string; onRouteChange: (route: string | null) => void;
 }) {
   const [enabled, setEnabled] = useState(!!job && job.status !== "cancelled");
-  const [origin, setOrigin] = useState(job?.pickup_location ?? "");
+  const fixedOrigin = !detail && direction === "departure";
+  const [selectedOrigin, setOrigin] = useState(job?.pickup_location ?? "");
+  const origin = fixedOrigin ? departureOrigin : selectedOrigin;
   const [destination, setDestination] = useState(job?.destination ?? "");
   const pairs = routes.map(route => ({ origin: route.origin.name, destination: route.destination.name }));
   if (job?.pickup_location && job.destination) pairs.push({ origin: job.pickup_location, destination: job.destination });
@@ -70,11 +72,12 @@ function ShuttleEdit({ job, direction, detail, routes, pickup = "", onRouteChang
               <input type="hidden" name={prefix + "destination"} value={destination} />
             </>}
             <Field label="Origin">
-              <select className={input} name={prefix + "origin"} value={origin} disabled={!!job?.route_id}
-                required onChange={event => { setOrigin(event.target.value); setDestination(""); onRouteChange(""); }}>
-                <option value="">Select a location</option>
-                {origins.map(name => <option key={name}>{name}</option>)}
-              </select>
+              {fixedOrigin ? <input className={input + " read-only:bg-slate-50"} value={origin} readOnly /> :
+                <select className={input} name={prefix + "origin"} value={origin} disabled={!!job?.route_id}
+                  required onChange={event => { setOrigin(event.target.value); setDestination(""); onRouteChange(""); }}>
+                  <option value="">Select a location</option>
+                  {origins.map(name => <option key={name}>{name}</option>)}
+                </select>}
             </Field>
             <Field label="Destination">
               <select className={input} name={prefix + "destination"} value={destination} disabled={!!job?.route_id}

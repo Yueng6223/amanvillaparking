@@ -104,3 +104,15 @@ test("accepts an optional departure flight number", () => {
   })) input.set(key, value);
   assert.equal(validateBooking(input, now, false, routes).booking.departure.flight, "MH123");
 });
+
+test("departure starts at AmanVilla Parking and rejects destinations without a route from there", () => {
+  const input = form();
+  for (const [key, value] of Object.entries({
+    departure: "yes", departureDestination: "t2", departurePickup: "2026-02-01T11:00",
+    departurePassengers: "1", departureSuitcases: "0",
+  })) input.set(key, value);
+  assert.equal(validateBooking(input, now, false, routes).booking.departure.origin, "AmanVilla Parking");
+  input.set("departureOrigin", "t2");
+  input.set("departureDestination", "parking");
+  assert.deepEqual(validateBooking(input, now, false, routes), { ok: false, error: "departure" });
+});
