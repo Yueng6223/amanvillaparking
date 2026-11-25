@@ -27,6 +27,7 @@ export type Vehicle = {
   vehicle_type: string;
   passenger_capacity: number;
   large_suitcase_capacity: number;
+  small_suitcase_capacity: number;
   is_active: boolean;
 };
 
@@ -37,6 +38,7 @@ export type ResourceOption = {
   issue: ResourceIssue | null;
   passenger_capacity?: number;
   large_suitcase_capacity?: number;
+  small_suitcase_capacity?: number;
 };
 
 export type DispatchResources = { drivers: ResourceOption[]; vehicles: ResourceOption[] };

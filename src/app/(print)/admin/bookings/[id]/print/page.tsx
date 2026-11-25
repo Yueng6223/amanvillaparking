@@ -59,7 +59,8 @@ async function PrintableBooking({ params }: Props) {
       <Section title="Customer">
         <dl className="grid gap-3 sm:grid-cols-3 print:grid-cols-3">
           <Field label="Full name">{booking.customer_name}</Field>
-          <Field label="Phone">{booking.customer_phone}</Field>
+          <Field label="Primary phone">{booking.customer_phone}</Field>
+          {booking.secondary_phone && <Field label="Secondary phone">{booking.secondary_phone}</Field>}
           <Field label="Email">{booking.customer_email}</Field>
         </dl>
       </Section>
@@ -90,7 +91,7 @@ async function PrintableBooking({ params }: Props) {
             <Field label="Scheduled pickup">{displayDate(job.scheduled_pickup_at)}</Field>
             <Field label="Expected end">{displayDate(job.expected_end_at)}</Field>
           </dl>
-          <p>{job.requested_passengers ?? booking.passenger_count} passengers · {job.requested_large_suitcases ?? booking.large_suitcase_count} large suitcases
+          <p>{job.requested_passengers ?? booking.passenger_count} passengers · {job.requested_large_suitcases ?? booking.large_suitcase_count} large suitcases · {job.requested_small_suitcases ?? 0} small suitcases
             {job.flight_number && " · Flight " + job.flight_number}</p>
           {job.notes && <p className="whitespace-pre-wrap wrap-break-word">{job.notes}</p>}
         </div>) : <p>No shuttle trips recorded.</p>}

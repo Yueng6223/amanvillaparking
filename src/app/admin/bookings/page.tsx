@@ -1,8 +1,13 @@
 ﻿import Link from "next/link";
 import { Badge, Card, PageHeader, Table } from "@/components/ui";
+import type { Metadata } from "next";
+import { ArrowDown, ArrowDownUp, ArrowUp } from "lucide-react";
+import { Suspense } from "react";
 import { requirePageRole } from "@/lib/auth/authorize";
 import { listFilters } from "@/lib/admin-bookings/input";
 import { basePath, displayDate, parkingLabels, paymentLabels, sortLabels, staffingLabels, statusLabels, type BookingRow } from "@/lib/admin-bookings/model";
+
+export const metadata: Metadata = { title: "Manage Bookings | AmanVilla Parking" };
 
 type Query = Record<string, string | string[] | undefined>;
 const input = "mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm";
@@ -29,7 +34,7 @@ function pageLink(query: Query, page: number) {
   return basePath + (params.size ? "?" + params.toString() : "");
 }
 
-export default async function BookingsPage({ searchParams }: { searchParams: Promise<Query> }) {
+async function BookingResults({ searchParams }: { searchParams: Promise<Query> }) {
   const client = await requirePageRole("admin");
   const query = await searchParams;
   const filters = listFilters(query);
@@ -39,15 +44,24 @@ export default async function BookingsPage({ searchParams }: { searchParams: Pro
   const page = filters.p_page;
   const pageCount = Math.max(1, Math.ceil((data?.total ?? 0) / 25));
 
+  function sortHeader(label: string, ascending: keyof typeof sortLabels, descending: keyof typeof sortLabels) {
+    const sort = filters.p_sort === ascending ? "ascending" as const
+      : filters.p_sort === descending ? "descending" as const : undefined;
+    const next = sort === "ascending" ? descending : ascending;
+    const Icon = sort === "ascending" ? ArrowUp : sort === "descending" ? ArrowDown : ArrowDownUp;
+    return {
+      key: label,
+      sort,
+      content: <Link href={pageLink({ ...query, sort: next }, 1)} prefetch={false}
+        aria-label={"Sort by " + label + (next === descending ? " descending" : " ascending")}
+        className={"inline-flex items-center gap-1.5 whitespace-nowrap rounded hover:text-teal-800 " + (sort ? "font-semibold text-teal-800" : "")}>
+        {label}<Icon aria-hidden="true" size={14} />
+      </Link>,
+    };
+  }
+
   return (
     <>
-      <PageHeader title="Bookings" description="Manage parking and shuttle reservations. Dates are shown in Malaysia time."
-        action={<div className="flex flex-wrap gap-2">
-          <a href="/api/admin/bookings/export" className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-teal-800">
-            Export all bookings (CSV)
-          </a>
-          <Link href={basePath + "/new"} className="rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white">New booking</Link>
-        </div>} />
       <Card className="mb-5 p-4 sm:p-5">
         <form action={basePath} method="GET" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <label className="text-sm font-medium sm:col-span-2">Search
@@ -72,7 +86,13 @@ export default async function BookingsPage({ searchParams }: { searchParams: Pro
       : (
         <Card>
           {data.rows.length === 0 ? <p className="p-5">No bookings found on this page.</p> : (
-            <Table headers={["Booking", "Customer", "Check-in", "Check-out", "Spaces", "Payment", "Booking status", "Shuttle staffing"]}
+            <Table headers={[
+              sortHeader("Booking", "reference_asc", "reference_desc"),
+              sortHeader("Customer", "customer_asc", "customer_desc"),
+              sortHeader("Check-in", "checkin", "checkin_desc"),
+              sortHeader("Check-out", "checkout_asc", "checkout_desc"),
+              "Spaces", "Payment", "Booking status", "Shuttle staffing",
+            ]}
               rows={data.rows.map(booking => [
                 <Link key="ref" href={basePath + "/" + booking.id} className="font-semibold text-teal-800 underline">{booking.reference ?? "View booking"}</Link>,
                 <div key="customer"><p>{booking.customer_name ?? "Unknown customer"}</p><p className="text-xs text-slate-500">{booking.customer_phone}</p></div>,
@@ -95,6 +115,23 @@ export default async function BookingsPage({ searchParams }: { searchParams: Pro
           </nav>
         </Card>
       )}
+    </>
+  );
+}
+
+export default function BookingsPage({ searchParams }: { searchParams: Promise<Query> }) {
+  return (
+    <>
+      <PageHeader title="Bookings" description="Manage parking and shuttle reservations. Dates are shown in Malaysia time."
+        action={<div className="flex flex-wrap gap-2">
+          <a href="/api/admin/bookings/export" className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-teal-800">
+            Export all bookings (CSV)
+          </a>
+          <Link href="/book" target="_blank" rel="noopener" className="rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white">New booking</Link>
+        </div>} />
+      <Suspense fallback={<Card className="p-5"><p role="status">Loading bookings…</p></Card>}>
+        <BookingResults searchParams={searchParams} />
+      </Suspense>
     </>
   );
 }

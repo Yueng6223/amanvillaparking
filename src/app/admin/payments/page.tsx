@@ -1,9 +1,12 @@
-﻿import Link from "next/link";
+﻿import type { Metadata } from "next";
+import Link from "next/link";
 import { Badge, Card, PageHeader, Table } from "@/components/ui";
 import { requirePageRole } from "@/lib/auth/authorize";
 import { isCalendarDate } from "@/lib/parking/calendar";
 import { allPaymentMethods, paymentKinds, reviewLabels, type PaymentRecord } from "@/lib/payments/model";
 import { formatMyr } from "@/lib/payments/money";
+
+export const metadata: Metadata = { title: "Payments | AmanVilla Parking" };
 
 type Query = Record<string, string | string[] | undefined>;
 const path = "/admin/payments";

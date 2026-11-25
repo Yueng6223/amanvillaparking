@@ -1,4 +1,6 @@
-import { departureOrigin, maxSpaces, readDateTime } from "@/lib/booking/validation";
+import { readDateTime } from "@/lib/booking/validation";
+import { bookingPhones } from "@/lib/booking/phone.mjs";
+import { copy } from "@/lib/booking/copy";
 import { operationLabels, parkingLabels, paymentLabels, sortLabels, staffingLabels, statusLabels, type Direction } from "./model";
 
 export function isUuid(value: string) {
@@ -47,16 +49,17 @@ function time(input: string) {
   return new Date(date.getTime() + 8 * 3600000).toISOString().slice(0, 19) === normalized ? date.toISOString() : null;
 }
 
-function readJob(form: FormData, direction: Direction, fixedOrigin?: string) {
+function readJob(form: FormData, direction: Direction) {
   const get = (key: string) => formText(form, direction + "." + key);
   const version = get("version") || null;
   if (get("enabled") !== "on") return { enabled: false, version } as const;
   const requestedRaw = readDateTime(key => form.get(key), direction + ".requested");
   const requested = time(requestedRaw);
-  const origin = fixedOrigin ?? get("origin");
+  const origin = get("origin");
   const destination = get("destination");
   const passengerInput = get("passengers");
   const suitcasesInput = get("suitcases");
+  const smallInput = form.has(direction + ".smallSuitcases") ? get("smallSuitcases") : "0";
   const passengers = Number(passengerInput);
   const suitcases = Number(suitcasesInput);
   const flight = get("flight");
@@ -65,34 +68,30 @@ function readJob(form: FormData, direction: Direction, fixedOrigin?: string) {
     || !origin || origin.length > 120 || !destination || destination.length > 120
     || !/^\d{1,3}$/.test(passengerInput) || passengers < 1 || passengers > 100
     || !/^\d{1,3}$/.test(suitcasesInput) || suitcases > 100
+    || !/^\d{1,3}$/.test(smallInput) || Number(smallInput) > 100
     || flight.length > 20 || notes.length > 1000) {
     return null;
   }
-  return { enabled: true, version, requested, origin, destination, passengers, suitcases,
+  return { enabled: true, version, requested, origin, destination, passengers, suitcases, smallSuitcases: Number(smallInput),
     flight: flight || null, notes: notes || null } as const;
 }
 
-export function bookingInput(form: FormData, isNew: boolean) {
+export function bookingInput(form: FormData, legacyPhone?: string | null) {
   const type = option(formText(form, "type"), parkingLabels);
   const start = time(readDateTime(key => form.get(key), "start"));
   const end = time(readDateTime(key => form.get(key), "end"));
   const name = formText(form, "name");
-  const phone = formText(form, "phone");
+  const phones = bookingPhones(form, legacyPhone);
   const email = formText(form, "email").toLowerCase();
   if (!type || !start || !end || start >= end) return { error: "Enter a parking type and a check-out time after check-in." } as const;
-  if (name.length < 2 || name.length > 120 || !/^[+\d() .-]{6,30}$/.test(phone) || phone.replace(/\D/g, "").length < 6
+  if (phones.error) return { error: copy.en.errors[phones.error] } as const;
+  if (name.length < 2 || name.length > 120
     || (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))) {
-    return { error: "Enter a valid customer name, phone, and optional email." } as const;
+    return { error: "Enter a valid customer name and optional email." } as const;
   }
   const plates = form.getAll("plate");
   const models = form.getAll("model");
   const ids = form.getAll("vehicleId");
-  if (isNew) {
-    const spaces = formText(form, "spaces");
-    if (!/^\d{1,2}$/.test(spaces) || Number(spaces) < 1 || Number(spaces) > maxSpaces || Number(spaces) !== plates.length) {
-      return { error: "Enter one vehicle for each selected parking space." } as const;
-    }
-  }
   const vehicles = plates.map((plate, index) => ({
     id: typeof ids[index] === "string" && ids[index] ? ids[index] : null,
     plate: typeof plate === "string" ? plate.toUpperCase().replace(/[\s-]/g, "") : "",
@@ -101,13 +100,14 @@ export function bookingInput(form: FormData, isNew: boolean) {
   if (vehicles.length < 1 || vehicles.length > 100 || models.length !== vehicles.length
     || new Set(vehicles.map(vehicle => vehicle.plate)).size !== vehicles.length
     || vehicles.some(vehicle => !/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{2,12}$/.test(vehicle.plate)
-      || (isNew && !vehicle.model) || vehicle.model.length > 80 || (vehicle.id !== null && !isUuid(vehicle.id)))) {
-    return { error: isNew ? "Enter a different valid plate and a model for each vehicle." : "Enter a different valid plate for each vehicle." } as const;
+      || vehicle.model.length > 80 || (vehicle.id !== null && !isUuid(vehicle.id)))) {
+    return { error: "Enter a different valid plate for each vehicle." } as const;
   }
-  const departure = readJob(form, "departure", isNew ? departureOrigin : undefined);
+  const departure = readJob(form, "departure");
   const returning = readJob(form, "return");
   if (!departure || !returning) return { error: "Check the shuttle locations, times, and passenger and luggage counts." } as const;
-  return { data: { type, start, end, name, phone, email: email || null, vehicles, departure, return: returning } } as const;
+  return { data: { type, start, end, name, phone: phones.phone, secondaryPhone: phones.secondaryPhone,
+    email: email || null, vehicles, departure, return: returning } } as const;
 }
 
 export function transitionInput(form: FormData) {

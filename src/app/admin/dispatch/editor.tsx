@@ -27,14 +27,15 @@ export function DispatchEditor({ job, initial, savedHref }: { job: DispatchJob; 
 
   const capacities = pairs.reduce((totals, pair) => {
     const vehicle = availability?.resources.vehicles.find(item => item.id === pair.vehicleId);
-    return { seats: totals.seats + (vehicle?.passenger_capacity ?? 0), luggage: totals.luggage + (vehicle?.large_suitcase_capacity ?? 0) };
-  }, { seats: 0, luggage: 0 });
+    return { seats: totals.seats + (vehicle?.passenger_capacity ?? 0), luggage: totals.luggage + (vehicle?.large_suitcase_capacity ?? 0),
+      small: totals.small + (vehicle?.small_suitcase_capacity ?? 0) };
+  }, { seats: 0, luggage: 0, small: 0 });
   const incomplete = pairs.some(pair => !pair.driverId || !pair.vehicleId);
   const conflict = availability && pairs.some(pair =>
     (pair.driverId && !availability.resources.drivers.some(option => option.id === pair.driverId && !option.issue))
     || (pair.vehicleId && !availability.resources.vehicles.some(option => option.id === pair.vehicleId && !option.issue)));
   const shortage = !!availability && pairs.length > 0 && !incomplete
-    && (capacities.seats < availability.passengers || capacities.luggage < availability.suitcases);
+    && (capacities.seats < availability.passengers || capacities.luggage < availability.suitcases || capacities.small < availability.smallSuitcases);
   const unavailableDrivers = availability?.resources.drivers.filter(driver => driver.issue) ?? [];
 
   function check() {
@@ -91,7 +92,7 @@ export function DispatchEditor({ job, initial, savedHref }: { job: DispatchJob; 
             <h3 className="font-semibold">{availability.recommendation.choices.length ? "Suggested vehicles" : "Staffing shortage"}</h3>
             <p>{availability.recommendation.availableDrivers} available drivers · {availability.recommendation.availableVehicles} available vehicles</p>
             {availability.recommendation.choices.length > 0 && <ul className="list-inside list-disc">
-              {availability.recommendation.choices.map(vehicle => <li key={vehicle.id}>{vehicle.name} · {vehicle.seats} seats · {vehicle.luggage} large suitcases</li>)}
+              {availability.recommendation.choices.map(vehicle => <li key={vehicle.id}>{vehicle.name} · {vehicle.seats} seats · {vehicle.luggage} large and {vehicle.smallLuggage ?? 0} small suitcases</li>)}
             </ul>}
             {availability.recommendation.reasons.map(reason => <p key={reason}>{reason}</p>)}
             {availability.recommendation.choices.length > 0 && <button type="button" className={secondary} onClick={() => {
@@ -120,7 +121,7 @@ export function DispatchEditor({ job, initial, savedHref }: { job: DispatchJob; 
           <button type="button" className={secondary} disabled={pairs.length >= 100} onClick={() => {
             setPairs([...pairs, { key: "new-" + nextPair.current++, driverId: "", vehicleId: "" }]);
           }}>Add driver and vehicle pair</button>
-          <p className="text-sm">Draft capacity {capacities.seats} / {availability.passengers} passengers · {capacities.luggage} / {availability.suitcases} large suitcases</p>
+          <p className="text-sm">Draft capacity {capacities.seats} / {availability.passengers} passengers · {capacities.luggage} / {availability.suitcases} large suitcases · {capacities.small} / {availability.smallSuitcases} small suitcases</p>
           {conflict && <p role="alert" className="text-sm font-semibold text-red-700">Replace or remove unavailable resources before saving.</p>}
           {shortage && (
             <section className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm">

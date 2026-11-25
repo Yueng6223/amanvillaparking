@@ -31,6 +31,11 @@ Run the SQL files in filename order:
 17. `supabase/migrations/202611230017_driver_trip_start_end.sql`
 18. `supabase/migrations/202611240018_booking_availability_pricing.sql`
 19. `supabase/migrations/202611240019_shuttle_route_fares.sql`
+20. `supabase/migrations/202611250020_elapsed_parking_and_booking_contacts.sql`
+21. `supabase/migrations/202611250021_admin_booking_sorting.sql`
+22. `supabase/migrations/202611250022_admin_invitations.sql`
+23. `supabase/migrations/202611250023_admin_access_removal.sql`
+24. `supabase/migrations/202611250024_shuttle_vehicle_pricing.sql`
 
 You can run each file in the Supabase SQL Editor. Confirm there are no red errors. Do not mark it complete until every statement reports success.
 
@@ -156,6 +161,10 @@ returning id, role, is_active;
 
 4. Open the invitation from your mailbox, accept it, and set your password. For an existing account with a password, sign in at `/login`. Confirm that you arrive at `/admin`. Bootstrap uses Dashboard access and requires no API key or password in SQL.
 
+After migration 022, an active AmanVilla admin can open **Administrators** below **Settings** in the sidebar to invite a new email address. The app uses the Auth email and `/auth/invite` setup from Section 7. Existing accounts are left as-is. If an email was sent and the app reports a linking failure, the Supabase project owner can verify the invited account under **Authentication → Users** and provision its admin profile from SQL Editor. For an additional admin, use the insertion above with the verified user's UUID and email, omitting the first-admin-only `not exists` clause and adding `on conflict (id) do nothing` before `returning`.
+
+Migration 023 enables **Remove access** for other active administrators. It deactivates the app profile and records the change in the audit log. Auth accounts and historical records are preserved. An admin cannot remove their own access or the last active admin account.
+
 ## 9. Invite drivers and verify access
 
 Open **Admin > Drivers**, add the driver's name and licence number, then open the driver record and send an invitation to their staff email. The driver accepts the email invitation, sets a password, and lands at `/driver`. The driver sees assigned trips, the pickup and destination, and the rider's name and phone. Deactivation removes trip access and flags upcoming assignments for reassignment.
@@ -192,7 +201,7 @@ The form displays bilingual booking terms and a short privacy notice, recorded a
 
 ## 11. Enable admin booking management
 
-Apply migration `202611220006_admin_bookings.sql`, then sign in as an admin and open `/admin/bookings`. Manual bookings start in Pending Review. Confirming reserves parking, checking in keeps that reservation, and cancellation or checkout releases it. Review any shuttle warning in the confirmation dialog. If a requested schedule change conflicts with a linked assignment, the prior schedule stays in place and the booking displays a warning. The detail page displays existing payments and the latest 100 recorded changes.
+Apply migration `202611220006_admin_bookings.sql`, then sign in as an admin and open `/admin/bookings` to manage reservations. **New booking** opens the shared booking form at `/book`. Submitted requests start in Pending Review. Confirming reserves parking, checking in keeps that reservation, and cancellation or checkout releases it. Review any shuttle warning in the confirmation dialog. If a requested schedule change conflicts with a linked assignment, the prior schedule stays in place and the booking displays a warning. The detail page displays existing payments and the latest 100 recorded changes.
 
 ## 12. Enable parking availability management
 
@@ -263,6 +272,35 @@ select
     where table_schema = 'public' and table_name = 'shuttle_routes' and column_name = 'fare_myr') as route_fare;
 ```
 
-Deploy the matching application build, sign in as an admin, and open **Settings → Pricing & Discounts** to enter the two daily parking rates and any long-stay discount tiers. Then open **Shuttle Routes → Edit** for each directional route and set its **Fare per trip (MYR)**. Enter zero only when a service is intentionally free. An unpriced route cannot be included on a new booking. In staging, compare the quoted parking days, discount, and total for the same customer and admin inputs, including routes with different outbound and inbound fares.
+Deploy the matching application build, sign in as an admin, and open **Pricing → Edit rates** to enter the two daily parking rates. Manage long-stay discount tiers on the same page. Then open **Shuttle Routes → Edit** for each directional route and set its **Fare per trip (MYR)**. Enter zero only when a service is intentionally free. An unpriced route cannot be included on a new booking. In staging, check the quoted parking days, discount, and total for bookings with different outbound and inbound fares.
 
-The calendar uses each local day's peak occupancy and lowest remaining capacity. Review checks the full selected interval. Both dates count for billing, including a checkout at midnight. Only the parking subtotal is discounted, and half-sen discounts round up to the nearest sen. An admin edit to a pricing input creates a new quote revision for a priced booking. The original quote, existing payments, manually adjusted amounts due, and unpriced historical bookings are preserved.
+The calendar uses each local day's peak occupancy and lowest remaining capacity. Review checks the full selected interval. From migration 020 onward, new quotes bill for elapsed 24-hour periods and round partial periods up. Only the parking subtotal is discounted, and half-sen discounts round up to the nearest sen. Admins review and approve revised quotes as part of saving pricing changes. The original quote, existing payments, and manually adjusted amounts due are preserved.
+
+### Shuttle pricing per required vehicle
+
+Migration 024 uses each directional route’s existing MYR fare per vehicle per trip. Apply it to a staging database through migration 023 and test with the matching application build. In **Shuttle Management → Vehicles**, configure each active vehicle’s passenger, large-suitcase, and small-suitcase capacities. Existing vehicles start with a small-suitcase capacity of zero. In **Shuttle Management → Routes**, verify the directional fares under the new unit and enter RM 0.00 for intentionally free service.
+
+Test a booking that needs multiple vehicles in one direction and one vehicle in the other. Check that changing assignments leaves the saved quote intact. Verify the revised quote with the customer before approving a change to passenger or luggage counts. Each leg’s demand, vehicle counts, fare, and charge are saved in the quote snapshot. Both legs share its timestamp.
+
+Apply 024 to the live project only after approval, verification of the existing migration history, and a backup. Coordinate application deployment with the migration because it replaces the quote and vehicle-saving RPC signatures.
+
+### Staging upgrade for 24-hour pricing and secondary contact numbers
+
+1. Open the **staging** project and take a backup. Verify its migration state. If it is through 018, apply migration **019** first to add route fares. If 019 is already applied, start at 020.
+2. In that project's SQL Editor, paste the entire `supabase/migrations/202611250020_elapsed_parking_and_booking_contacts.sql` between `begin;` and `commit;` and run it once. Skip all already applied migrations.
+3. Run the read-only check below. Every result should be true. If you applied via SQL Editor, reconcile the verified versions before a future CLI push.
+
+```sql
+select
+  exists (select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'bookings'
+      and column_name = 'secondary_phone' and is_nullable = 'YES') as secondary_phone_column,
+  coalesce(position('rounded_24_hour' in pg_get_functiondef(
+    to_regprocedure('booking_private.booking_quote(public.parking_type,timestamptz,timestamptz,integer,boolean,boolean,boolean)')
+  )) > 0, false) as elapsed_billing,
+  coalesce(position('case when state.value = ''active'' then b.secondary_phone' in pg_get_functiondef(
+    to_regprocedure('public.driver_portal_schedule()')
+  )) > 0, false) as assigned_driver_contact_projection;
+```
+
+4. Point the updated app at staging and verify a 24-hour stay and a 24½-hour stay quote one and two days respectively. Create a booking with a secondary number, then verify it in the admin booking record and with its assigned driver. Verify an older booking still shows its saved quote.

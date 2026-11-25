@@ -20,3 +20,14 @@ test("reports specific shortages and respects each registered vehicle once", () 
   assert.equal(recommendVehicles(options, 0, 4, 2).choices.length, 0);
   assert.equal(recommendVehicles(options.slice(0, 1), 3, 8, 4).choices.length, 0);
 });
+
+test("dispatch recommends distinct vehicles for all three capacity categories", () => {
+  const options = [
+    { ...van("seats", 6, 1), smallLuggage: 1 },
+    { ...van("large", 2, 5), smallLuggage: 1 },
+    { ...van("small", 2, 1), smallLuggage: 5 },
+  ];
+  assert.equal(recommendVehicles(options, 2, 6, 5, 5).choices.length, 0);
+  assert.deepEqual(recommendVehicles(options, 3, 6, 5, 5).choices.map(choice => choice.id), ["seats", "large", "small"]);
+  assert.match(recommendVehicles(options.slice(0, 2), 3, 6, 5, 5).reasons.join(" "), /Small luggage shortage/);
+});

@@ -8,6 +8,7 @@ export const dispatchFilters = {
 export type DispatchPair = {
   id: string; driver_id: string | null; driver_name: string | null; vehicle_id: string | null;
   vehicle_name: string | null; plate: string | null; seats: number | null; luggage: number | null;
+  small_luggage?: number | null;
   driver_issue: ResourceIssue | null; vehicle_issue: ResourceIssue | null;
 };
 
@@ -17,13 +18,14 @@ export type DispatchJob = {
   pickup_location: string; destination: string; requested_pickup_at: string | null;
   scheduled_pickup_at: string | null; expected_end_at: string | null; flight: string | null; notes: string | null;
   passengers: number; suitcases: number; seats: number; luggage: number; pair_count: number; assignment_count: number;
+  small_suitcases?: number; small_luggage?: number;
   fully_staffed: boolean; conflicts: boolean; assignment_conflict: string | null; editable: boolean; pairs: DispatchPair[];
   dispatch_start?: string | null;
   dispatch_end?: string | null;
   issues?: { id: string; kind: "delay" | "problem"; description: string; created_at: string; driver: string | null }[];
 };
 
-export type VehicleChoice = { id: string; name: string; seats: number; luggage: number };
+export type VehicleChoice = { id: string; name: string; seats: number; luggage: number; smallLuggage?: number };
 export type Recommendation = {
   choices: VehicleChoice[];
   availableDrivers: number;
@@ -36,4 +38,5 @@ export type Availability = {
   recommendation: Recommendation;
   passengers: number;
   suitcases: number;
+  smallSuitcases: number;
 };

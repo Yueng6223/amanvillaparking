@@ -46,10 +46,12 @@ export async function manageResource(kind: ResourceKind, id: string | null, _pre
       const plate = get("plate").toUpperCase().replace(/[\s-]/g, "");
       const passengers = whole(get("passengers"), 1, 32767);
       const suitcases = whole(get("suitcases"), 0, 32767);
+      const small = form.has("smallSuitcases") ? whole(get("smallSuitcases"), 0, 32767) : undefined;
       if (!type || type.length > 80 || !/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{2,20}$/.test(plate)
-        || passengers === null || suitcases === null) return failure("Check the vehicle type, plate and capacities.");
+        || passengers === null || suitcases === null || small === null) return failure("Check the vehicle type, plate and capacities.");
       rpc = "admin_save_shuttle_vehicle";
       params = { p_id: id, p_name: name, p_plate: plate, p_type: type, p_passengers: passengers, p_suitcases: suitcases, p_active: active };
+      if (small !== undefined) params.p_small_suitcases = small;
     }
   } else if (option === "shift" && kind === "driver" && id) {
     const day = whole(get("day"), 0, 6);
@@ -84,15 +86,15 @@ export async function manageResource(kind: ResourceKind, id: string | null, _pre
     return failure("The change could not be saved. Try again.");
   }
 
-  revalidatePath("/admin/drivers");
+  revalidatePath("/admin/shuttle");
   revalidatePath("/admin");
-  revalidatePath("/admin/vehicles");
   revalidatePath("/admin/bookings");
   revalidatePath("/admin/bookings/[id]", "page");
   revalidatePath("/driver");
-  if (kind === "driver" && id) revalidatePath("/admin/drivers/" + id);
+  const detailPath = kind === "driver" ? "/admin/drivers/" : "/admin/vehicles/";
+  if (id) revalidatePath(detailPath + id);
   if (option === "save" && id === null && typeof data === "string" && isUuid(data)) {
-    redirect(kind === "driver" ? "/admin/drivers/" + data : "/admin/vehicles?vehicle=" + data);
+    redirect(detailPath + data);
   }
   return { ok: true, message: option === "cancelBlock" ? "Unavailable period withdrawn." : "Changes saved." };
 }

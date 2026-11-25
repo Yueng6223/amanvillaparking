@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validateBooking } from "../src/lib/booking/validation.ts";
+import { previewParkingDays, validateBooking } from "../src/lib/booking/validation.ts";
 
 const parking = { id: "parking", name: "AmanVilla Parking", is_airport: false };
 const terminal = { id: "t2", name: "KLIA T2", is_airport: true };
@@ -76,15 +76,18 @@ test("validates independent shuttle legs and ignores disabled shuttle fields", (
   input.set("departurePickup", "nonsense");
   for (const [key, value] of Object.entries({
     return: "yes", returnOrigin: "t2", returnDestination: "parking", returnPickup: "2026-02-05T19:30",
-    returnPassengers: "3", returnSuitcases: "0", returnFlight: "MH 123", returnNotes: "One stroller",
+    returnPassengers: "3", returnSuitcases: "0", returnSmallSuitcases: "2", returnFlight: "MH 123", returnNotes: "One stroller",
   })) input.set(key, value);
   const result = validateBooking(input, now, false, routes);
   assert.equal(result.booking.departure, null);
   assert.deepEqual(result.booking.return, {
     routeId: "inbound", origin: "KLIA T2", destination: "AmanVilla Parking",
     estimatedEnd: "2026-02-05T11:54:00.000Z", pickup: "2026-02-05T11:30:00.000Z",
-    passengers: 3, suitcases: 0, flight: "MH123", notes: "One stroller",
+    passengers: 3, suitcases: 0, smallSuitcases: 2, flight: "MH123", notes: "One stroller",
   });
+  input.set("returnSmallSuitcases", "101");
+  assert.deepEqual(validateBooking(input, now, false, routes), { ok: false, error: "return" });
+  input.set("returnSmallSuitcases", "2");
   input.set("returnOrigin", "erl");
   assert.equal(validateBooking(input, now, false, routes).booking.return.flight, "MH123");
   input.set("returnFlight", "Invalid");
@@ -115,4 +118,42 @@ test("departure starts at AmanVilla Parking and rejects destinations without a r
   input.set("departureOrigin", "t2");
   input.set("departureDestination", "parking");
   assert.deepEqual(validateBooking(input, now, false, routes), { ok: false, error: "departure" });
+});
+
+test("parking preview bills completed and partial 24-hour periods from Malaysia local timestamps", () => {
+  for (const [start, end, days] of [
+    ["2026-12-01T10:00", "2026-12-01T18:00", 1],
+    ["2026-12-01T23:30", "2026-12-02T00:30", 1],
+    ["2026-12-01T10:00", "2026-12-02T10:00", 1],
+    ["2026-12-01T10:00", "2026-12-02T10:30", 2],
+    ["2026-12-01T10:00", "2026-12-03T10:00", 2],
+    ["2026-12-01T10:00", "2026-12-03T10:30", 3],
+    ["2026-12-31T23:30", "2027-01-01T00:30", 1],
+    ["2028-02-29T10:00", "2028-03-01T10:00", 1],
+    ["2026-12-01T10:00", "2026-12-01T10:00", null],
+    ["2026-12-01T10:00", "2026-12-01T09:30", null],
+    ["2026-12-01T", "2026-12-02T10:00", null],
+    ["2026-12-01T10:15", "2026-12-02T10:00", null],
+    ["2026-02-30T10:00", "2026-03-02T10:00", null],
+  ]) assert.equal(previewParkingDays(start, end), days, start + " → " + end);
+});
+
+test("validates both customer contact numbers and stores international numbers in E.164", () => {
+  const input = form();
+  assert.equal(validateBooking(input, now).booking.secondaryPhone, null);
+  input.set("secondaryPhone", "+44 20 7946 0958");
+  assert.equal(validateBooking(input, now).booking.secondaryPhone, "+442079460958");
+  input.set("phone", "+65 8123 4567");
+  assert.equal(validateBooking(input, now).booking.phone, "+6581234567");
+  input.set("secondaryPhone", "+65 81234567");
+  assert.deepEqual(validateBooking(input, now), { ok: false, error: "duplicatePhone" });
+  input.set("phone", "0123456789");
+  input.set("secondaryPhone", "+60 12 345 6789");
+  assert.deepEqual(validateBooking(input, now), { ok: false, error: "duplicatePhone" });
+  input.set("secondaryPhone", "+99 123");
+  assert.deepEqual(validateBooking(input, now), { ok: false, error: "secondaryPhone" });
+  input.set("phone", "+60 1");
+  assert.deepEqual(validateBooking(input, now), { ok: false, error: "primaryPhone" });
+  input.delete("phone");
+  assert.deepEqual(validateBooking(input, now), { ok: false, error: "primaryPhone" });
 });

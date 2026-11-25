@@ -92,7 +92,6 @@ function TripCard({ job, refresh, language }: { job: DriverJob; refresh: () => P
       <p className="text-sm text-amber-950">{details.text}</p>
     </Card>;
   }
-  const links = contactLinks(job.customer_phone);
   return (
     <Card className="space-y-4 p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -104,18 +103,24 @@ function TripCard({ job, refresh, language }: { job: DriverJob; refresh: () => P
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
         <div><dt className="font-semibold">{t.pickup}</dt><dd>{job.pickup_location ?? "—"}</dd></div>
         <div><dt className="font-semibold">{t.destination}</dt><dd>{job.destination ?? "—"}</dd></div>
-        <div><dt className="font-semibold">{t.load}</dt><dd>{job.passengers ?? "—"} {t.passengers} · {job.suitcases ?? "—"} {t.suitcases}</dd></div>
+        <div><dt className="font-semibold">{t.load}</dt><dd>{job.passengers ?? "—"} {t.passengers} · {job.suitcases ?? "—"} {t.suitcases} · {job.small_suitcases ?? 0} {t.smallSuitcases}</dd></div>
         <div><dt className="font-semibold">{t.vehicle}</dt><dd>{job.vehicle_name ?? "—"}{job.vehicle_plate && " · " + job.vehicle_plate}</dd></div>
         {job.flight && <div><dt className="font-semibold">{t.flight}</dt><dd>{job.flight}</dd></div>}
         {job.other_drivers.length > 0 && <div><dt className="font-semibold">{t.otherDrivers}</dt><dd>{job.other_drivers.join(", ")}</dd></div>}
       </dl>
       <div className="rounded-lg bg-slate-50 p-3">
         <h2 className="text-sm font-semibold">{job.customer_name ?? t.customer}</h2>
-        {job.customer_phone && <p className="text-sm text-slate-600">{job.customer_phone}</p>}
-        {links && <div className="mt-2 grid grid-cols-2 gap-2">
-          <a href={links.call} className={secondary + " flex items-center justify-center text-teal-800"}>{t.call}</a>
-          <a href={links.whatsapp} target="_blank" rel="noreferrer" className={secondary + " flex items-center justify-center text-teal-800"}>WhatsApp</a>
-        </div>}
+        {([["primaryPhone", job.customer_phone], ["secondaryPhone", job.customer_secondary_phone]] as const).map(([kind, phone]) => {
+          if (!phone) return null;
+          const links = contactLinks(phone);
+          return <div key={kind} className="mt-2">
+            <p className="text-sm text-slate-600">{t[kind]} · {phone}</p>
+            {links && <div className="mt-2 grid grid-cols-2 gap-2">
+              <a href={links.call} aria-label={t.call + " · " + t[kind]} className={secondary + " flex items-center justify-center text-teal-800"}>{t.call}</a>
+              <a href={links.whatsapp} aria-label={"WhatsApp · " + t[kind]} target="_blank" rel="noreferrer" className={secondary + " flex items-center justify-center text-teal-800"}>WhatsApp</a>
+            </div>}
+          </div>;
+        })}
       </div>
       {job.state === "active" && <TripActions job={job} refresh={refresh} language={language} />}
     </Card>

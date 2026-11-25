@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { PriceBreakdown } from "@/components/booking-availability";
 import type { BookingQuote } from "@/lib/booking/pricing";
 import { PaymentSection } from "@/app/admin/payments/payment-section";
@@ -12,6 +13,8 @@ import { isUuid } from "@/lib/admin-bookings/input";
 import { basePath, displayDate, displayStatus, parkingLabels, staffingLabels, statusLabels, type BookingDetail } from "@/lib/admin-bookings/model";
 import { activeShuttleRoutes } from "@/lib/booking/route-catalog";
 import { BookingEditor, BookingOperations } from "../editor";
+
+export const metadata: Metadata = { title: "Booking Details | AmanVilla Parking" };
 
 
 const entityNames: Record<string, string> = { bookings: "Booking", booking_vehicles: "Parking vehicle", shuttle_jobs: "Shuttle job", shuttle_assignments: "Shuttle assignment", payments: "Payment" };
@@ -47,7 +50,8 @@ function BookingOverview({ detail }: { detail: BookingDetail }) {
     <Card className="space-y-4 p-4 sm:p-5">
       <h2 className="font-semibold">Booking overview</h2>
       <dl className="grid gap-4 text-sm sm:grid-cols-2 xl:grid-cols-3">
-        <div><dt className="font-medium">Customer</dt><dd>{booking.customer_name ?? "—"} · {booking.customer_phone ?? "—"}</dd><dd>{booking.customer_email}</dd></div>
+        <div><dt className="font-medium">Customer</dt><dd>{booking.customer_name ?? "—"} · {booking.customer_phone ?? "—"}</dd>
+          {booking.secondary_phone && <dd>Secondary phone · {booking.secondary_phone}</dd>}<dd>{booking.customer_email}</dd></div>
         <div><dt className="font-medium">Parking</dt><dd>{booking.parking_type ? parkingLabels[booking.parking_type] : "—"}</dd><dd>{displayDate(booking.parking_start_at)} to {displayDate(booking.parking_end_at)}</dd></div>
         <div><dt className="font-medium">Vehicles</dt>{vehicles.length ? vehicles.map(vehicle => <dd key={vehicle.id}>{vehicle.registration_number}{vehicle.model && " · " + vehicle.model}{vehicle.parking_space_code && " · Bay " + vehicle.parking_space_code}</dd>) : <dd>—</dd>}</div>
         <div><dt className="font-medium">Submitted</dt><dd>{displayDate(booking.created_at)}</dd></div>
@@ -76,7 +80,8 @@ function ShuttleOverview({ detail }: { detail: BookingDetail }) {
           <p>{job.pickup_location} to {job.destination}</p>
           <p>Requested pickup {displayDate(job.requested_pickup_at)}</p>
           <p>Scheduled pickup {displayDate(job.scheduled_pickup_at)} · End {displayDate(job.expected_end_at)}</p>
-          <p>{job.requested_passengers ?? detail.booking.passenger_count} passengers · {job.requested_large_suitcases ?? detail.booking.large_suitcase_count} large suitcases</p>
+          <p>{job.requested_passengers ?? detail.booking.passenger_count} passengers · {job.requested_large_suitcases ?? detail.booking.large_suitcase_count} large suitcases · {job.requested_small_suitcases ?? 0} small suitcases</p>
+          <p>Assigned shuttle vehicles: {new Set(job.assignments.filter(assignment => !assignment.released_at && assignment.vehicle_id).map(assignment => assignment.vehicle_id)).size}</p>
           {job.flight_number && <p>Flight {job.flight_number}</p>}
           {job.notes && <p className="whitespace-pre-wrap break-words">{job.notes}</p>}
           {job.assignment_conflict && <p role="alert" className="rounded bg-amber-50 p-2 text-amber-950">{job.assignment_conflict}</p>}
@@ -122,7 +127,6 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
   const client = await requirePageRole("admin");
   const { id } = await params;
   const back = <Link href={basePath} className="mb-4 inline-block text-sm font-medium text-teal-800 underline">Back to bookings</Link>;
-  if (id === "new") return <>{back}<PageHeader title="New booking" description="Record a pending request. Enter dates and times in Malaysia time." /><BookingEditor routes={await activeShuttleRoutes().catch(() => [])} /></>;
   if (!isUuid(id)) notFound();
 
   const [{ data, error }, payment, routes, quotes] = await Promise.all([
@@ -157,7 +161,7 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
         <PaymentSection booking={id} summary={payment.error ? null : payment.data as PaymentSummary | null} today={malaysiaDate(new Date())} />
         {editable && <details className="rounded-xl border border-slate-200 bg-white p-4" key={"editor-" + booking.updated_at}>
           <summary className="cursor-pointer font-semibold">Edit booking details</summary>
-          <div className="mt-4"><BookingEditor routes={routes} detail={{ booking, vehicles: detail.vehicles, jobs: detail.jobs }} /></div>
+          <div className="mt-4"><BookingEditor routes={routes} quote={latestQuote?.quote} detail={{ booking, vehicles: detail.vehicles, jobs: detail.jobs }} /></div>
         </details>}
         <AuditHistory detail={detail} />
       </div>

@@ -1,5 +1,7 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Suspense } from "react";
 import { Badge, Card, PageHeader } from "@/components/ui";
 import { AssignmentList, AvailabilityCheck, DriverEditor, Unavailability, WorkingHours } from "@/components/resources/management";
 import { isUuid } from "@/lib/admin-bookings/input";
@@ -9,9 +11,13 @@ import { readDispatchResources } from "@/lib/resources/dispatch";
 import { resourceInterval, type Driver, type ResourceDetail } from "@/lib/resources/model";
 import { InviteDriverForm } from "../invite-form";
 
+export const metadata: Metadata = { title: "Driver Details | AmanVilla Parking" };
+
 type Query = Record<string, string | string[] | undefined>;
 
-export default async function DriverDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Query> }) {
+type Props = { params: Promise<{ id: string }>; searchParams: Promise<Query> };
+
+async function DriverDetails({ params, searchParams }: Props) {
   const client = await requirePageRole("admin");
   const { id } = await params;
   if (!isUuid(id)) notFound();
@@ -23,7 +29,7 @@ export default async function DriverDetailPage({ params, searchParams }: { param
     client.rpc("admin_resource_detail", { p_kind: "driver", p_id: id }),
     interval ? readDispatchResources(client, interval, { kind: "driver", resourceId: id }) : null,
   ]);
-  const back = <Link href="/admin/drivers" className="mb-3 inline-block text-sm font-medium text-teal-800 underline">Back to drivers</Link>;
+  const back = <Link href="/admin/shuttle?tab=drivers" className="mb-3 inline-block text-sm font-medium text-teal-800 underline">Back to drivers</Link>;
   if (record.error) return <>{back}<p role="alert">Driver details could not be loaded.</p></>;
   if (!record.data) notFound();
   const detail = record.data as ResourceDetail<Driver>;
@@ -49,4 +55,10 @@ export default async function DriverDetailPage({ params, searchParams }: { param
       </div>
     </>
   );
+}
+
+export default function DriverDetailPage(props: Props) {
+  return <Suspense fallback={<p role="status" className="text-sm text-slate-600">Loading driver details…</p>}>
+    <DriverDetails {...props} />
+  </Suspense>;
 }

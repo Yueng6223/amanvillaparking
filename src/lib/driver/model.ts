@@ -23,8 +23,10 @@ export type DriverJob = {
   destination: string | null;
   customer_name: string | null;
   customer_phone: string | null;
+  customer_secondary_phone: string | null;
   passengers: number | null;
   suitcases: number | null;
+  small_suitcases?: number | null;
   flight: string | null;
   vehicle_name: string | null;
   vehicle_plate: string | null;

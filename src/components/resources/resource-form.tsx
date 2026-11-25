@@ -4,8 +4,8 @@ import { startTransition, useActionState, useEffect, useRef, type FormEvent, typ
 import type { ResourceKind } from "@/lib/resources/model";
 import { manageResource } from "@/app/admin/drivers/resource-actions";
 
-export function ResourceForm({ kind, id, operation, label, children, reset = false }: {
-  kind: ResourceKind; id?: string; operation: string; label: string; children?: ReactNode; reset?: boolean;
+export function ResourceForm({ kind, id, operation, label, children, reset = false, confirmDeactivation = false }: {
+  kind: ResourceKind; id?: string; operation: string; label: string; children?: ReactNode; reset?: boolean; confirmDeactivation?: boolean;
 }) {
   const [result, dispatch, pending] = useActionState(manageResource.bind(null, kind, id ?? null), { ok: false, message: "" });
   const form = useRef<HTMLFormElement>(null);
@@ -17,6 +17,8 @@ export function ResourceForm({ kind, id, operation, label, children, reset = fal
     event.preventDefault();
     if (pending) return;
     const data = new FormData(event.currentTarget);
+    if (confirmDeactivation && !data.has("active") &&
+      !window.confirm("Deactivate this " + kind + "? Upcoming assignments may need review.")) return;
     data.set("operation", operation);
     startTransition(() => dispatch(data));
   }

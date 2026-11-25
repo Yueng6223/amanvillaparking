@@ -16,7 +16,7 @@ type Props = {
 function ResourceSelector({ options, name, defaultValue, value, onChange, required, allowUnavailable, groupAvailability, label }: Props & { label: string }) {
   const renderOption = (option: ResourceOption) => <option key={option.id} value={option.id} disabled={!allowUnavailable && !!option.issue}>
     {option.name}{option.detail && " · " + option.detail}{option.passenger_capacity === undefined ? ""
-      : ` · ${option.passenger_capacity} passengers, ${option.large_suitcase_capacity} large suitcases`}
+      : ` · ${option.passenger_capacity} passengers, ${option.large_suitcase_capacity} large and ${option.small_suitcase_capacity ?? 0} small suitcases`}
     {option.issue ? " · " + resourceIssues[option.issue] : ""}
   </option>;
   const available = options.filter(option => !option.issue);

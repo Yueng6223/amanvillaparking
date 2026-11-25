@@ -21,7 +21,7 @@ async function freePort() {
   return port;
 }
 
-test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, and shared trips", { timeout: 60000 }, async () => {
+test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, shared trips, and administrator removal", { timeout: 60000 }, async () => {
   const databaseDir = await mkdtemp(join(tmpdir(), "amanvilla-pg-"));
   const server = new EmbeddedPostgres({
     databaseDir,
@@ -178,6 +178,19 @@ test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, and
     await first.query("commit");
     assert.equal(await secondCompletion, null);
     assert.equal((await owner.query("select status from public.shuttle_jobs where id=$1", [sharedTrip.id])).rows[0].status, "completed");
+
+    const otherAdmin = "00000000-0000-4000-8000-000000000603";
+    await owner.query("insert into auth.users (id) values ($1)", [otherAdmin]);
+    await owner.query("insert into public.user_profiles (id, role, full_name, email) values ($1, 'admin', 'Other admin', 'other@example.test')", [otherAdmin]);
+    await first.query("select set_config('request.jwt.claim.sub',$1,false)", [admin]);
+    await second.query("select set_config('request.jwt.claim.sub',$1,false)", [otherAdmin]);
+    await first.query("begin");
+    await first.query("select public.admin_remove_administrator($1)", [otherAdmin]);
+    const competingRemoval = second.query("select public.admin_remove_administrator($1)", [admin]).then(() => null, error => error);
+    await expectLockWait();
+    await first.query("commit");
+    assert.equal((await competingRemoval)?.code, "42501");
+    assert.deepEqual((await owner.query("select id from public.user_profiles where role = 'admin' and is_active")).rows, [{ id: admin }]);
   } finally {
     await first.end();
     await second.end();

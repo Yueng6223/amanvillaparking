@@ -18,7 +18,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 export function DriverEditor({ driver }: { driver?: Driver }) {
   return (
-    <ResourceForm kind="driver" id={driver?.id} operation="save" label={driver ? "Save driver" : "Add driver"}>
+    <ResourceForm kind="driver" id={driver?.id} operation="save" label={driver ? "Save driver" : "Add driver"} confirmDeactivation={driver?.is_active}>
       <div className={grid}>
         <Field label="Full name"><input className={input} name="name" defaultValue={driver?.full_name ?? ""} minLength={2} maxLength={120} required /></Field>
         <Field label="Phone (optional)"><input className={input} name="phone" type="tel" defaultValue={driver?.phone ?? ""} maxLength={30} /></Field>
@@ -32,13 +32,14 @@ export function DriverEditor({ driver }: { driver?: Driver }) {
 
 export function VehicleEditor({ vehicle }: { vehicle?: Vehicle }) {
   return (
-    <ResourceForm kind="vehicle" id={vehicle?.id} operation="save" label={vehicle ? "Save vehicle" : "Add vehicle"}>
+    <ResourceForm kind="vehicle" id={vehicle?.id} operation="save" label={vehicle ? "Save vehicle" : "Add vehicle"} confirmDeactivation={vehicle?.is_active}>
       <div className={grid}>
         <Field label="Vehicle name"><input className={input} name="name" defaultValue={vehicle?.name ?? ""} maxLength={120} required /></Field>
         <Field label="Registration plate"><input className={input} name="plate" defaultValue={vehicle?.registration_number ?? ""} maxLength={24} required /></Field>
         <Field label="Vehicle type"><input className={input} name="type" defaultValue={vehicle?.vehicle_type ?? ""} placeholder="Van, sedan, minibus" maxLength={80} required /></Field>
         <Field label="Passenger capacity (excluding driver)"><input className={input} name="passengers" type="number" min={1} max={32767} step={1} defaultValue={vehicle?.passenger_capacity} required /></Field>
         <Field label="Large-suitcase capacity"><input className={input} name="suitcases" type="number" min={0} max={32767} step={1} defaultValue={vehicle?.large_suitcase_capacity ?? 0} required /></Field>
+        <Field label="Small-suitcase capacity"><input className={input} name="smallSuitcases" type="number" min={0} max={32767} step={1} defaultValue={vehicle?.small_suitcase_capacity ?? 0} required /></Field>
       </div>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="active" defaultChecked={vehicle?.is_active ?? true} /> Active vehicle</label>
     </ResourceForm>
@@ -129,14 +130,13 @@ export function Unavailability({ kind, id, blocks }: { kind: ResourceKind; id: s
   );
 }
 
-export function AvailabilityCheck({ path, start, end, option, attempted, vehicle }: {
-  path: string; start: string; end: string; option?: ResourceOption; attempted: boolean; vehicle?: string;
+export function AvailabilityCheck({ path, start, end, option, attempted }: {
+  path: string; start: string; end: string; option?: ResourceOption; attempted: boolean;
 }) {
   return (
     <Card className="space-y-3 p-4 sm:p-5">
       <h2 className="font-semibold">Check availability</h2>
       <form method="get" action={path} className={grid}>
-        {vehicle && <input type="hidden" name="vehicle" value={vehicle} />}
         <DateTimeFields label="Scheduled start (MYT)" className={input} name="start" defaultValue={start} required />
         <DateTimeFields label="Scheduled end (MYT)" className={input} name="end" defaultValue={end} required />
         <button className="min-h-10 justify-self-start rounded-lg border border-slate-300 px-4 text-sm font-medium">Check interval</button>

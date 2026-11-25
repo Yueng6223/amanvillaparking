@@ -29,7 +29,7 @@ export async function inviteDriver(id: string, _previous: { message: string; ok:
     if (linkError) {
       return { ok: false, message: "The email was sent, but driver access could not be linked. Ask the Supabase project owner to finish setup." };
     }
-    revalidatePath("/admin/drivers");
+    revalidatePath("/admin/shuttle");
     revalidatePath("/admin/drivers/" + id);
     return { ok: true, message: "Driver invitation sent." };
   } catch {

@@ -22,8 +22,9 @@ export const driverCopy = {
     },
     progress: progressLabels, startTrip: "Start trip", endTrip: "End trip",
     end: "Expected end", overdue: "In progress past the scheduled end.",
-    pickup: "Pickup", destination: "Drop-off", load: "Passengers and luggage", passengers: "passengers", suitcases: "large suitcases",
+    pickup: "Pickup", destination: "Drop-off", load: "Passengers and luggage", passengers: "passengers", suitcases: "large suitcases", smallSuitcases: "small suitcases",
     vehicle: "Your vehicle", flight: "Flight", otherDrivers: "Other drivers on this trip", customer: "Customer", call: "Call",
+    primaryPhone: "Primary phone", secondaryPhone: "Secondary phone",
     saving: "Saving update...", report: "Report a problem or delay", issueType: "Issue type", delay: "Delay", problem: "Problem",
     description: "What happened?", send: "Send to dispatch", sendError: "The update could not be sent. Refresh and try again.",
     updates: {
@@ -55,8 +56,9 @@ export const driverCopy = {
     },
     startTrip: "Mula perjalanan", endTrip: "Tamatkan perjalanan",
     end: "Anggaran waktu tamat", overdue: "Perjalanan masih berlangsung selepas waktu tamat yang dijadualkan.",
-    pickup: "Tempat jemputan", destination: "Destinasi", load: "Penumpang dan bagasi", passengers: "penumpang", suitcases: "beg pakaian besar",
+    pickup: "Tempat jemputan", destination: "Destinasi", load: "Penumpang dan bagasi", passengers: "penumpang", suitcases: "beg pakaian besar", smallSuitcases: "beg pakaian kecil",
     vehicle: "Kenderaan anda", flight: "Penerbangan", otherDrivers: "Pemandu lain dalam perjalanan ini", customer: "Pelanggan", call: "Telefon",
+    primaryPhone: "Telefon utama", secondaryPhone: "Telefon kedua",
     saving: "Sedang menyimpan kemas kini...", report: "Laporkan masalah atau kelewatan", issueType: "Jenis laporan", delay: "Kelewatan", problem: "Masalah",
     description: "Apa yang berlaku?", send: "Hantar kepada penyelaras", sendError: "Kemas kini tidak dapat dihantar. Muat semula dan cuba lagi.",
     updates: {

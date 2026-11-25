@@ -7,7 +7,7 @@ export function RouteSettingsFields({ timing }: { timing?: RouteSettings }) {
       required defaultValue={timing?.estimated_duration_minutes} /></label>
     <label>Buffer (minutes)<input className={input} name="buffer" type="number" min={0} max={1440}
       required defaultValue={timing?.buffer_minutes ?? 0} /></label>
-    <label>Fare per trip (MYR)<input className={input} name="fare" type="number" min={0} max="9999999999.99"
+    <label>Fare per vehicle per trip (MYR)<input className={input} name="fare" type="number" min={0} max="9999999999.99"
       step="0.01" defaultValue={timing?.fare_myr ?? ""} /></label>
   </>;
 }

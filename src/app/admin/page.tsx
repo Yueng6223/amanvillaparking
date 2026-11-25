@@ -1,4 +1,5 @@
-﻿import Link from "next/link";
+﻿import type { Metadata } from "next";
+import Link from "next/link";
 import { ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
 import { Suspense } from "react";
 import { Badge, Card, PageHeader } from "@/components/ui";
@@ -11,6 +12,8 @@ import type { Overview } from "@/lib/parking/model";
 import { CustomRange } from "./operations/custom-range";
 import { ParkingAvailability, parkingHref } from "./operations/parking-availability";
 import { DailyOperations, RangePlanner } from "./operations/planner";
+
+export const metadata: Metadata = { title: "Operations Dashboard | AmanVilla Parking" };
 
 type Query = Record<string, string | string[] | undefined>;
 const buttonBase = "inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border px-3 py-2 text-sm font-medium";
@@ -126,7 +129,7 @@ async function OperationsPage({ searchParams }: { searchParams: Promise<Query> }
 
   return <>
     <PageHeader title="Operations dashboard" description={"Malaysia today · " + dayLabel(today)}
-      action={<Link href="/admin/bookings/new" className="inline-flex min-h-10 items-center rounded-lg bg-teal-700 px-3 py-2 text-sm font-semibold text-white">New booking</Link>} />
+      action={<Link href="/book" className="inline-flex min-h-10 items-center rounded-lg bg-teal-700 px-3 py-2 text-sm font-semibold text-white">New booking</Link>} />
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-2">

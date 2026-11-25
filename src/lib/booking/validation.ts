@@ -1,10 +1,11 @@
 import type { ShuttleRoute } from "./routes";
+import { bookingPhones } from "./phone.mjs";
 export const maxSpaces = 10;
 export const departureOrigin = "AmanVilla Parking";
 export type Language = "en" | "ms";
 
-type ErrorCode = "customer" | "parking" | "vehicles" | "departure" | "return" | "order" | "terms" | "invalid";
-type Shuttle = { routeId: string; origin: string; destination: string; estimatedEnd: string; pickup: string; passengers: number; suitcases: number; flight: string | null; notes: string | null };
+type ErrorCode = "customer" | "primaryPhone" | "secondaryPhone" | "duplicatePhone" | "parking" | "vehicles" | "departure" | "return" | "order" | "terms" | "invalid";
+type Shuttle = { routeId: string; origin: string; destination: string; estimatedEnd: string; pickup: string; passengers: number; suitcases: number; smallSuitcases: number; flight: string | null; notes: string | null };
 
 class InputError extends Error {
   readonly code: ErrorCode;
@@ -45,6 +46,13 @@ function localTime(value: string) {
   return local === value ? date.toISOString() : null;
 }
 
+export function previewParkingDays(start: string, end: string) {
+  const checkIn = localTime(start);
+  const checkOut = localTime(end);
+  return checkIn && checkOut && checkOut > checkIn
+    ? Math.ceil((Date.parse(checkOut) - Date.parse(checkIn)) / 86_400_000) : null;
+}
+
 function parking(form: FormData, now: number): { type: "covered" | "uncovered"; start: string; end: string; spaces: number } {
   const type = text(form, "parkingType");
   const start = localTime(readDateTime(key => form.get(key), "start"));
@@ -67,26 +75,27 @@ function shuttle(form: FormData, direction: "departure" | "return", start: strin
   const pickup = localTime(readDateTime(key => form.get(key), direction + "Pickup"));
   const passengers = integer(text(form, direction + "Passengers"), 1, 100);
   const suitcases = integer(text(form, direction + "Suitcases"), 0, 100);
+  const smallSuitcases = integer(form.has(direction + "SmallSuitcases") ? text(form, direction + "SmallSuitcases") : "0", 0, 100);
   const flight = text(form, direction + "Flight").toUpperCase().replaceAll(" ", "");
   const notes = text(form, direction + "Notes");
   if (choice !== "yes" || !route || !pickup || pickup < start || pickup > end
-    || passengers === null || suitcases === null || notes.length > 500
+    || passengers === null || suitcases === null || smallSuitcases === null || notes.length > 500
     || (flight && !/^[A-Z0-9]{2,3}\d{1,4}[A-Z]?$/.test(flight))) {
     throw new InputError(direction);
   }
   return {
     routeId: route.id, origin: route.origin.name, destination: route.destination.name,
     estimatedEnd: new Date(Date.parse(pickup) + route.estimated_duration_minutes * 60000).toISOString(),
-    pickup, passengers, suitcases, flight: flight || null, notes: notes || null,
+    pickup, passengers, suitcases, smallSuitcases, flight: flight || null, notes: notes || null,
   };
 }
 
 function parse(form: FormData, now: number, submit: boolean, routes: ShuttleRoute[]) {
   const name = text(form, "name");
-  const rawPhone = text(form, "phone").replace(/[\s().-]/g, "");
-  const phone = rawPhone.replace(/^0(?!0)/, "+60").replace(/^0060/, "+60").replace(/^60/, "+60");
+  const phones = bookingPhones(form);
+  if (phones.error) throw new InputError(phones.error);
   const email = text(form, "email").toLowerCase();
-  if (name.length < 2 || name.length > 120 || !/^\+60[1-9]\d{7,9}$/.test(phone)
+  if (name.length < 2 || name.length > 120
     || (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))) {
     throw new InputError("customer");
   }
@@ -109,7 +118,8 @@ function parse(form: FormData, now: number, submit: boolean, routes: ShuttleRout
   const returning = shuttle(form, "return", start, end, routes);
   if (departure && returning && returning.pickup <= departure.pickup) throw new InputError("order");
   if (submit && text(form, "accept") !== "on") throw new InputError("terms");
-  return { name, phone, email: email || null, type, start, end, vehicles, departure, return: returning };
+  return { name, phone: phones.phone, secondaryPhone: phones.secondaryPhone, email: email || null,
+    type, start, end, vehicles, departure, return: returning };
 }
 
 export function validateBooking(form: FormData, now: number, submit = false, routes: ShuttleRoute[] = []) {

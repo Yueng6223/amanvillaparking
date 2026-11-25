@@ -40,6 +40,6 @@ export async function saveTripUpdate(assignment: string, form: FormData): Promis
   revalidatePath("/admin/dispatch");
   revalidatePath("/admin/bookings/[id]", "page");
   revalidatePath("/admin/drivers/[id]", "page");
-  revalidatePath("/admin/vehicles");
+  revalidatePath("/admin/vehicles/[id]", "page");
   return { message: operation === "issue" ? t.issueSent : t.progressSaved };
 }

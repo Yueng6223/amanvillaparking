@@ -26,8 +26,19 @@ export function PageHeader({ title, description, action }: { title: string; desc
   return <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between"><div><h1 className="text-2xl font-semibold tracking-tight text-slate-950">{title}</h1><p className="mt-1 text-sm text-slate-500">{description}</p></div>{action}</div>;
 }
 
-export function Table({ headers, rows }: { headers: string[]; rows: ReactNode[][] }) {
-  return <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>{headers.map((h) => <th key={h} className="px-5 py-3 font-medium">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row, i) => <tr key={i} className="text-slate-700 hover:bg-slate-50/60">{row.map((cell, j) => <td key={j} className="px-5 py-4">{cell}</td>)}</tr>)}</tbody></table></div>;
+type TableHeader = string | { key: string; content: ReactNode; sort?: "ascending" | "descending" };
+
+export function Table({ headers, rows }: { headers: TableHeader[]; rows: ReactNode[][] }) {
+  return <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm">
+    <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>
+      {headers.map(header => typeof header === "string"
+        ? <th key={header} scope="col" className="px-5 py-3 font-medium">{header}</th>
+        : <th key={header.key} scope="col" aria-sort={header.sort} className="px-5 py-3 font-medium">{header.content}</th>)}
+    </tr></thead>
+    <tbody className="divide-y divide-slate-100">{rows.map((row, i) => <tr key={i} className="text-slate-700 hover:bg-slate-50/60">
+      {row.map((cell, j) => <td key={j} className="px-5 py-4">{cell}</td>)}
+    </tr>)}</tbody>
+  </table></div>;
 }
 
 export function PrimaryButton({ children, type = "button" }: { children: ReactNode; type?: "button" | "submit" }) {

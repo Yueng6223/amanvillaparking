@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from "react";
-import { BookingCalendar, emptyDates, PriceBreakdown, useBookingPreview } from "@/components/booking-availability";
-import type { BookingQuote, ParkingType } from "@/lib/booking/pricing";
+import { BookingCalendar, emptyDates, PriceBreakdown, ShuttlePrice, useBookingPreview, useShuttlePreview } from "@/components/booking-availability";
+import type { BookingQuote, ParkingType, ShuttleDemand, ShuttleSelection } from "@/lib/booking/pricing";
 import { DateTimeFields } from "@/components/date-time-fields";
+import { BookingPhoneFields } from "@/components/booking-phone-fields";
 import { Card } from "@/components/ui";
 import { copy } from "@/lib/booking/copy";
+import { bookingPhones } from "@/lib/booking/phone.mjs";
 import { submissionStorageKey } from "@/lib/booking/receipt";
 import { departureOrigin, maxSpaces, type Booking, type Language } from "@/lib/booking/validation";
 import type { ShuttleRoute } from "@/lib/booking/routes";
@@ -27,13 +29,14 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return <Card className="space-y-4 p-4 sm:p-6"><h2 className="text-lg font-semibold">{title}</h2>{children}</Card>;
 }
 
-function ShuttleFields({ direction, t, routes, onRouteChange, pickup }: {
+function ShuttleFields({ direction, t, routes, onSelectionChange, pickup }: {
   direction: "departure" | "return"; t: Labels; routes: ShuttleRoute[];
-  onRouteChange: (route: string | null) => void; pickup: string;
+  onSelectionChange: (selection: ShuttleSelection | null) => void; pickup: string;
 }) {
   const [enabled, setEnabled] = useState(false);
   const [origin, setOrigin] = useState("");
   const [destination, setDestination] = useState("");
+  const [demand, setDemand] = useState<ShuttleDemand>({ passengers: 1, suitcases: 0, smallSuitcases: 0 });
   const fixedOrigin = direction === "departure";
   const origins = [...new Map(routes.map(route => [route.origin.id, route.origin])).values()]
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -42,7 +45,12 @@ function ShuttleFields({ direction, t, routes, onRouteChange, pickup }: {
   const selected = destinations.find(route => route.destination.id === destination);
   function chooseShuttle(value: boolean) {
     setEnabled(value);
-    onRouteChange(value ? selected?.id ?? "" : null);
+    onSelectionChange(value ? { routeId: selected?.id ?? "", demand } : null);
+  }
+  function changeDemand(field: keyof ShuttleDemand, count: number) {
+    const updated = { ...demand, [field]: count };
+    setDemand(updated);
+    onSelectionChange({ routeId: selected?.id ?? "", demand: updated });
   }
   return (
     <Section title={t[direction]}>
@@ -60,7 +68,7 @@ function ShuttleFields({ direction, t, routes, onRouteChange, pickup }: {
               <select className={input} name={direction + "Origin"} value={origin} required onChange={event => {
                 setOrigin(event.target.value);
                 setDestination("");
-                onRouteChange("");
+                onSelectionChange({ routeId: "", demand });
               }}>
                 <option value="">{t.selectLocation}</option>
                 {origins.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
@@ -71,7 +79,7 @@ function ShuttleFields({ direction, t, routes, onRouteChange, pickup }: {
               onChange={event => {
                 const value = event.target.value;
                 setDestination(value);
-                onRouteChange(destinations.find(route => route.destination.id === value)?.id ?? "");
+                onSelectionChange({ routeId: destinations.find(route => route.destination.id === value)?.id ?? "", demand });
               }}>
               <option value="">{t.selectLocation}</option>
               {destinations.map(({ destination }) => <option key={destination.id} value={destination.id}>{destination.name}</option>)}
@@ -79,8 +87,11 @@ function ShuttleFields({ direction, t, routes, onRouteChange, pickup }: {
           </Field>
           <DateTimeFields key={pickup} defaultValue={pickup} label={t.pickup} name={direction + "Pickup"} className={input} required
             dateLabel={t.dateLabel} timeLabel={t.timeLabel} timePlaceholder={t.selectTime} />
-          <Field label={t.passengers}><input className={input} name={direction + "Passengers"} type="number" min="1" max="100" defaultValue="1" required /></Field>
-          <Field label={t.suitcases}><input className={input} name={direction + "Suitcases"} type="number" min="0" max="100" defaultValue="0" required /></Field>
+          {(["passengers", "suitcases", "smallSuitcases"] as const).map(field => <Field label={t[field]} key={field}>
+            <input className={input} name={direction + field[0].toUpperCase() + field.slice(1)} type="number"
+              min={field === "passengers" ? 1 : 0} max="100" defaultValue={Number.isFinite(demand[field]) ? demand[field] : undefined}
+              onChange={event => changeDemand(field, event.target.valueAsNumber)} required />
+          </Field>)}
         </div>
         {!(fixedOrigin ? destinations.length : routes.length) && <p role="status" className="text-sm text-slate-600">{t.noRoutes}</p>}
         <Field label={t.flight}><input className={input} name={direction + "Flight"} maxLength={12} placeholder="MH 123" /></Field>
@@ -105,12 +116,13 @@ function Summary({ booking, t, language }: { booking: Booking; t: Labels; langua
   return (
     <div className="space-y-4 text-sm text-slate-700">
       <dl className={grid}>
-        <div><dt className="font-semibold">{t.customer}</dt><dd>{booking.name} · {booking.phone}</dd>{booking.email && <dd>{booking.email}</dd>}</div>
+        <div><dt className="font-semibold">{t.customer}</dt><dd>{booking.name} · {booking.phone}</dd>
+          {booking.secondaryPhone && <dd>{t.alternatePhone} · {booking.secondaryPhone}</dd>}{booking.email && <dd>{booking.email}</dd>}</div>
         <div><dt className="font-semibold">{t.parking}</dt><dd>{t[booking.type]} · {booking.vehicles.length} {t.spaces.toLowerCase()}</dd><dd>{date.format(new Date(booking.start))} – {date.format(new Date(booking.end))}</dd><dd>{booking.vehicles.map(vehicle => vehicle.plate + " (" + vehicle.model + ")").join(", ")}</dd></div>
         {(["departure", "return"] as const).map(direction => {
           const leg = booking[direction];
           return <div key={direction}><dt className="font-semibold">{t[direction]}</dt>
-            {leg ? <><dd>{leg.origin} → {leg.destination} · {date.format(new Date(leg.pickup))}</dd><dd>{t.estimatedEnd} {date.format(new Date(leg.estimatedEnd))}</dd><dd>{leg.passengers} {t.passengers.toLowerCase()} · {leg.suitcases} {t.suitcases.toLowerCase()}</dd>
+            {leg ? <><dd>{leg.origin} → {leg.destination} · {date.format(new Date(leg.pickup))}</dd><dd>{t.estimatedEnd} {date.format(new Date(leg.estimatedEnd))}</dd><dd>{leg.passengers} {t.passengers.toLowerCase()} · {leg.suitcases} {t.suitcases.toLowerCase()} · {leg.smallSuitcases} {t.smallSuitcases.toLowerCase()}</dd>
               {leg.flight && <dd>{leg.flight}</dd>}{leg.notes && <dd className="break-words">{leg.notes}</dd>}</> : <dd>{t.no}</dd>}
           </div>;
         })}
@@ -124,9 +136,13 @@ export function BookingForm({ routes }: { routes: ShuttleRoute[] }) {
   const [spaces, setSpaces] = useState(1);
   const [type, setType] = useState<ParkingType>("covered");
   const [dates, setDates] = useState(emptyDates);
-  const [departure, setDeparture] = useState<string | null>(null);
-  const [returning, setReturning] = useState<string | null>(null);
+  const [departure, setDeparture] = useState<ShuttleSelection | null>(null);
+  const [returning, setReturning] = useState<ShuttleSelection | null>(null);
   const preview = useBookingPreview(type, dates, spaces, departure, returning, true);
+  const departurePreview = useShuttlePreview(departure, !preview.requested);
+  const returnPreview = useShuttlePreview(returning, !preview.requested);
+  const shuttleError = preview.error ?? departurePreview.error ?? returnPreview.error;
+  const loading = preview.loading || departurePreview.loading || returnPreview.loading;
   const [review, setReview] = useState<Review | null>(null);
   const [error, setError] = useState<ErrorCode | null>(null);
   const [pending, startTransition] = useTransition();
@@ -135,6 +151,11 @@ export function BookingForm({ routes }: { routes: ShuttleRoute[] }) {
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const reviewedForm = useRef<FormData>(null);
   const t = copy[language];
+  const shuttleLabel = (label: string, selection: ShuttleSelection | null) => {
+    const route = routes.find(route => route.id === selection?.routeId);
+    return route ? label + " · " + route.origin.name + " → " + route.destination.name : label;
+  };
+  const shuttleLabels = { departure: shuttleLabel(t.departure, departure), returning: shuttleLabel(t.return, returning) };
 
   useEffect(() => {
     const modal = dialog.current;
@@ -151,6 +172,11 @@ export function BookingForm({ routes }: { routes: ShuttleRoute[] }) {
     event.preventDefault();
     if (pending) return;
     const form = new FormData(event.currentTarget);
+    const phones = bookingPhones(form);
+    if (phones.error) {
+      setError(phones.error);
+      return;
+    }
     setError(null);
     startTransition(async () => {
       const result = await reviewBooking(form);
@@ -185,7 +211,7 @@ export function BookingForm({ routes }: { routes: ShuttleRoute[] }) {
         key.current = "";
         try { sessionStorage.removeItem(submissionStorageKey); } catch {}
       }
-      if (result.error === "quoteChanged" || result.error === "capacity") setReview(null);
+      if (result.error === "quoteChanged" || result.error === "capacity" || result.error === "shuttleCapacity" || result.error === "routeFare") setReview(null);
       setError(result.error);
     });
   }
@@ -205,8 +231,8 @@ export function BookingForm({ routes }: { routes: ShuttleRoute[] }) {
           <Section title={t.customer}>
             <div className={grid}>
               <Field label={t.name}><input className={input} name="name" autoComplete="name" minLength={2} maxLength={120} required /></Field>
-              <Field label={t.phone}><input className={input} name="phone" type="tel" autoComplete="tel" placeholder="+60 12 345 6789" maxLength={30} required /></Field>
               <Field label={t.email}><input className={input} name="email" type="email" autoComplete="email" maxLength={254} /></Field>
+              <BookingPhoneFields input={input} language={language} />
             </div>
           </Section>
           <Section title={t.parking}>
@@ -228,14 +254,19 @@ export function BookingForm({ routes }: { routes: ShuttleRoute[] }) {
               </fieldset>
             ))}
           </Section>
-          <ShuttleFields direction="departure" t={t} routes={routes} onRouteChange={setDeparture} pickup={dates.startDate + "T" + dates.startTime} />
-          <ShuttleFields direction="return" t={t} routes={routes} onRouteChange={setReturning} pickup={dates.endDate + "T" + dates.endTime} />
+          <ShuttleFields direction="departure" t={t} routes={routes} onSelectionChange={setDeparture} pickup={dates.startDate + "T" + dates.startTime} />
+          <ShuttleFields direction="return" t={t} routes={routes} onSelectionChange={setReturning} pickup={dates.endDate + "T" + dates.endTime} />
           <Section title={t.review}>
             {!review && error && <p role="alert" className="text-sm font-medium text-red-700">{t.errors[error]}</p>}
-            {preview.data?.quote && <PriceBreakdown quote={preview.data.quote} language={language} />}
-            {!review && preview.loading && <p role="status" className="text-sm">{t.checking}</p>}
-            {!review && preview.error && <p role="status" className="text-sm text-red-700">{t.errors[preview.error]}</p>}
-            <button className={button} type="submit" disabled={preview.loading}>{pending && !review ? t.checking : t.check}</button>
+            {preview.data?.quote && <PriceBreakdown quote={preview.data.quote} language={language} shuttleLabels={shuttleLabels} />}
+            {(departurePreview.data || returnPreview.data) && <div className="space-y-3 rounded-lg bg-slate-50 p-3 text-sm">
+              {departurePreview.data && <ShuttlePrice leg={departurePreview.data} label={shuttleLabels.departure} language={language} />}
+              {returnPreview.data && <ShuttlePrice leg={returnPreview.data} label={shuttleLabels.returning} language={language} />}
+              <p>{t.shuttlePricing}</p>
+            </div>}
+            {!review && loading && <p role="status" className="text-sm">{t.checking}</p>}
+            {!review && shuttleError && <p role="status" className="text-sm text-red-700">{t.errors[shuttleError]}</p>}
+            <button className={button} type="submit" disabled={loading || shuttleError === "shuttleCapacity" || shuttleError === "routeFare"}>{pending && !review ? t.checking : t.check}</button>
           </Section>
         </fieldset>
       </form>
@@ -246,7 +277,8 @@ export function BookingForm({ routes }: { routes: ShuttleRoute[] }) {
         {review && <form onSubmit={handleSubmit} className="space-y-4">
           <h2 ref={reviewHeading} tabIndex={-1} id="booking-review-heading" className="text-xl font-semibold">{t.review}</h2>
           <Summary booking={review.booking} t={t} language={language} />
-          <PriceBreakdown quote={review.quote} language={language} />
+          <PriceBreakdown quote={review.quote} language={language} shuttleLabels={shuttleLabels} />
+          {(review.booking.departure || review.booking.return) && <p className="text-sm text-slate-600">{t.shuttleAvailability}</p>}
           <details className="text-sm"><summary className="cursor-pointer font-medium">{t.terms}</summary><p className="mt-2 text-slate-700">{t.termsText}</p></details>
           <details className="text-sm"><summary className="cursor-pointer font-medium">{t.privacy}</summary><p className="mt-2 text-slate-700">{t.privacyText}</p></details>
           <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" name="accept" required disabled={pending} />{t.accept}</label>

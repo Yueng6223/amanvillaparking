@@ -30,8 +30,9 @@ async function bookingRoutes(form: FormData) {
 
 function shuttlePayload(leg: Booking["departure"]) {
   if (!leg) return null;
-  const { routeId, pickup, passengers, suitcases, flight, notes } = leg;
-  return { routeId, pickup, passengers, suitcases, flight, notes };
+  const { routeId, pickup, passengers, suitcases, smallSuitcases, flight, notes } = leg;
+  // Keep the existing idempotency digest for zero-small-luggage submissions.
+  return { routeId, pickup, passengers, suitcases, flight, notes, ...(smallSuitcases ? { smallSuitcases } : {}) };
 }
 
 function isSpam(form: FormData) {
@@ -55,9 +56,11 @@ export async function reviewBooking(form: FormData) {
     const { data, error } = await client.rpc("preview_booking_quote", {
       p_type: booking.type, p_start: booking.start, p_end: booking.end, p_spaces: booking.vehicles.length,
       p_departure_route: booking.departure?.routeId ?? null, p_return_route: booking.return?.routeId ?? null, p_customer: true,
+      p_departure_demand: shuttlePayload(booking.departure), p_return_demand: shuttlePayload(booking.return),
     });
     if (error?.code === "PR001") return { ok: false, error: "pricing" } as const;
     if (error?.code === "PR005") return { ok: false, error: "routeFare" } as const;
+    if (error?.code === "PR006") return { ok: false, error: "shuttleCapacity" } as const;
     if (error || !data?.quote) return { ok: false, error: "unavailable" } as const;
     if (!data.available) return { ok: false, error: "capacity" } as const;
     return { ok: true, booking, quote: data.quote as BookingQuote, available: true } as const;
@@ -82,6 +85,7 @@ export async function submitBooking(form: FormData, reviewedQuote: BookingQuote)
     if (error?.code === "AV001") return { ok: false, error: "capacity" } as const;
     if (error?.code === "PR001") return { ok: false, error: "pricing" } as const;
     if (error?.code === "PR005") return { ok: false, error: "routeFare" } as const;
+    if (error?.code === "PR006") return { ok: false, error: "shuttleCapacity" } as const;
     if (error?.code === "PR002") return { ok: false, error: "quoteChanged" } as const;
     if (error) console.error("Guest booking submission failed", { code: error.code });
     if (data?.status === "limited" || data?.status === "conflict" || data?.status === "duplicate") {

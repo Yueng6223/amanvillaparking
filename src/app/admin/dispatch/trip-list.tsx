@@ -44,7 +44,7 @@ export function TripList({ jobs, reports, now, jobHref, empty, expanded }: {
             </Link>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-700">
               {job.reference && <span>{job.reference}</span>}
-              <span>{job.passengers} passengers · {job.suitcases} large suitcases</span>
+              <span>{job.passengers} passengers · {job.suitcases} large suitcases · {job.small_suitcases ?? 0} small suitcases</span>
               <StaffingBadge job={job} />
               {delayed && <Badge tone="red">Delayed</Badge>}
               {report?.kind === "problem" && <Badge tone="amber">Driver reported a problem</Badge>}

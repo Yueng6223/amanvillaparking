@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { Suspense, type ReactNode } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { weekStart } from "@/lib/operations/dates";
@@ -11,6 +12,8 @@ import { calendarOccupancyTone, dayLabel, highOccupancy, malaysiaDate, monthGrid
 import type { DaySummary, Overview, Reservation, Segment } from "@/lib/parking/model";
 import { CalendarControls } from "./calendar-controls";
 import { CapacityForm } from "./capacity-form";
+
+export const metadata: Metadata = { title: "Parking Availability | AmanVilla Parking" };
 
 type Query = Record<string, string | string[] | undefined>;
 const parkingPath = "/admin/parking";

@@ -1,7 +1,10 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
+import type { Metadata } from "next";
 import { activeShuttleRoutes } from "@/lib/booking/route-catalog";
 import { BookingForm } from "./booking-form";
+
+export const metadata: Metadata = { title: "New Booking | AmanVilla Parking" };
 
 async function BookFormWithRoutes() {
   await connection();

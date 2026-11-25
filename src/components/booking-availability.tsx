@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { TimeSelect } from "@/components/date-time-fields";
-import { parsePreview, type BookingQuote, type ParkingType } from "@/lib/booking/pricing";
+import { parsePreview, setShuttleQuery, validShuttleSelection, type BookingQuote, type ParkingType, type ShuttleQuote, type ShuttleSelection } from "@/lib/booking/pricing";
+import { formatMyr } from "@/lib/payments/money";
 import { bookingDayTone, malaysiaDate, monthGridOffset, shiftMonth, type CalendarDay } from "@/lib/parking/calendar";
 import { copy } from "@/lib/booking/copy";
-import type { Language } from "@/lib/booking/validation";
+import { previewParkingDays, type Language } from "@/lib/booking/validation";
 
 export const emptyDates = { startDate: "", endDate: "", startTime: "", endTime: "" };
 export type ParkingDates = typeof emptyDates;
@@ -65,10 +66,7 @@ export function BookingCalendar({ dates, change, type, spaces, customer, languag
   const badOrder = Boolean(dates.startDate && dates.endDate && (
     dates.endDate < dates.startDate || (dates.endDate === dates.startDate && dates.startTime && dates.endTime
       && dates.endTime <= dates.startTime)));
-  // These date strings already represent MYT calendar days. Compare their date
-  // ordinals and count both endpoints, regardless of the selected times.
-  const billableDays = dates.startDate && dates.endDate && !badOrder
-    ? (Date.parse(dates.endDate) - Date.parse(dates.startDate)) / 86_400_000 + 1 : null;
+  const billableDays = previewParkingDays(dates.startDate + "T" + dates.startTime, dates.endDate + "T" + dates.endTime);
   const formatter = new Intl.DateTimeFormat(locale, { dateStyle: "full", timeZone: "UTC" });
   const fieldDate = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" });
   const previous = shiftMonth(month, -1);
@@ -204,14 +202,24 @@ export function BookingCalendar({ dates, change, type, spaces, customer, languag
 
 type Preview = { quote: BookingQuote; available: boolean };
 export function useBookingPreview(type: ParkingType, dates: ParkingDates, spaces: number,
-  departure: string | null, returning: string | null, customer: boolean, enabled = true) {
+  departure: ShuttleSelection | null, returning: ShuttleSelection | null, customer: boolean) {
   const start = dates.startDate + "T" + dates.startTime;
   const end = dates.endDate + "T" + dates.endTime;
   const valid = parsePreview(type, start, end, spaces, departure, returning, customer);
-  const key = enabled && valid ? new URLSearchParams({
-    type, start, end, spaces: String(spaces), departure: departure ?? "", returning: returning ?? "", customer: String(customer),
-  }).toString() : "";
-  const [result, setResult] = useState<{ key: string; data?: Preview; error?: "pricing" | "routeFare" | "unavailable" }>();
+  const query = new URLSearchParams({ type, start, end, spaces: String(spaces), customer: String(customer) });
+  if (departure) setShuttleQuery(query, "departure", departure);
+  if (returning) setShuttleQuery(query, "returning", returning);
+  return usePricePreview<Preview>(valid ? query.toString() : "");
+}
+
+export function useShuttlePreview(selection: ShuttleSelection | null, enabled: boolean) {
+  const query = new URLSearchParams();
+  if (enabled && selection && validShuttleSelection(selection)) setShuttleQuery(query, "shuttle", selection);
+  return usePricePreview<ShuttleQuote>(query.toString());
+}
+
+function usePricePreview<T>(key: string) {
+  const [result, setResult] = useState<{ key: string; data?: T; error?: "pricing" | "routeFare" | "shuttleCapacity" | "unavailable" }>();
   useEffect(() => {
     if (!key) return;
     const controller = new AbortController();
@@ -221,7 +229,7 @@ export function useBookingPreview(type: ParkingType, dates: ParkingDates, spaces
         const data = await response.json();
         if (controller.signal.aborted) return;
         if (response.ok) setResult({ key, data });
-        else setResult({ key, error: data.error === "pricing" || data.error === "routeFare" ? data.error : "unavailable" });
+        else setResult({ key, error: data.error === "pricing" || data.error === "routeFare" || data.error === "shuttleCapacity" ? data.error : "unavailable" });
       } catch {
         if (!controller.signal.aborted) setResult({ key, error: "unavailable" });
       }
@@ -229,10 +237,24 @@ export function useBookingPreview(type: ParkingType, dates: ParkingDates, spaces
     return () => { clearTimeout(timeout); controller.abort(); };
   }, [key]);
   return { data: key && result?.key === key ? result.data : undefined,
-    error: key && result?.key === key ? result.error : undefined, loading: !!key && result?.key !== key };
+    error: key && result?.key === key ? result.error : undefined, loading: !!key && result?.key !== key, requested: !!key };
 }
 
-export function PriceBreakdown({ quote, language = "en" }: { quote: BookingQuote; language?: Language }) {
+export function ShuttlePrice({ leg, label, language = "en" }: { leg: ShuttleQuote; label: string; language?: Language }) {
+  const t = copy[language];
+  return <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
+    <div>
+      <p className="font-medium">{label}</p>
+      <p className="text-slate-600">{t.passengers} {leg.passengers} · {t.suitcases} {leg.largeSuitcases} · {t.smallSuitcases} {leg.smallSuitcases}</p>
+      <p>{leg.requiredVehicles} {language === "ms" ? "kenderaan" : leg.requiredVehicles === 1 ? "vehicle" : "vehicles"} × {formatMyr(leg.farePerVehicle)} {t.vehicleFareUnit}</p>
+    </div>
+    <p className="font-semibold">{formatMyr(leg.charge)}</p>
+  </div>;
+}
+
+export function PriceBreakdown({ quote, language = "en", shuttleLabels }: {
+  quote: BookingQuote; language?: Language; shuttleLabels?: { departure: string; returning: string };
+}) {
   const t = copy[language];
   const ms = language === "ms";
   const money = (amount: string) => {
@@ -241,14 +263,22 @@ export function PriceBreakdown({ quote, language = "en" }: { quote: BookingQuote
   };
   return <section aria-label={ms ? "Ringkasan harga" : "Price breakdown"} className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
     <h3 className="font-semibold">{ms ? "Ringkasan harga" : "Price breakdown"}</h3>
+    {quote.billingMethod === "rounded_24_hour" && <p className="text-slate-700">{t.parkingBilling}</p>}
     <dl className="space-y-2">
       <div className="flex justify-between gap-3"><dt>{t[quote.type]} · {quote.spaces} {ms ? "kenderaan" : "vehicle(s)"} · {quote.days} {ms ? "hari dicaj" : "billable day(s)"}
         <span className="block text-slate-600">{money(quote.daily)} / {ms ? "kenderaan / hari" : "vehicle / day"}</span></dt><dd>{money(quote.parking)}</dd></div>
       {quote.discountId && <div className="flex justify-between gap-3"><dt>{ms ? "Diskaun parkir jangka panjang" : "Long-stay discount"}
         {" · "}{quote.minDays}{quote.maxDays ? "–" + quote.maxDays : "+"} {ms ? "hari" : "days"} ({Number(quote.percentage)}%)</dt><dd>−{money(quote.discount)}</dd></div>}
-      {quote.departure !== null && <div className="flex justify-between gap-3"><dt>{t.departure}</dt><dd>{money(quote.departure)}</dd></div>}
-      {quote.returning !== null && <div className="flex justify-between gap-3"><dt>{t.return}</dt><dd>{money(quote.returning)}</dd></div>}
+      {([
+        [shuttleLabels?.departure ?? t.departure, quote.departure, quote.departureShuttle],
+        [shuttleLabels?.returning ?? t.return, quote.returning, quote.returnShuttle],
+      ] as const).map(([label, charge, leg]) => charge != null && <div key={label}>
+        <dt className={leg ? "sr-only" : undefined}>{label}</dt>
+        <dd>{leg ? <ShuttlePrice leg={leg} label={label} language={language} />
+          : <span className="flex justify-between gap-3"><span className="text-slate-600">{t.legacyShuttleFare}</span>{money(charge)}</span>}</dd>
+      </div>)}
       <div className="flex justify-between gap-3 border-t border-slate-200 pt-2 font-semibold"><dt>{ms ? "Jumlah perlu dibayar" : "Total payable"}</dt><dd>{money(quote.total)}</dd></div>
     </dl>
+    {(quote.departureShuttle || quote.returnShuttle) && <p className="text-slate-700">{t.shuttlePricing}</p>}
   </section>;
 }

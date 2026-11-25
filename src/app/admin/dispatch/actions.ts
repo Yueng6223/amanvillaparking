@@ -57,7 +57,7 @@ export async function saveDispatch(id: string, version: string, form: FormData):
   revalidatePath("/admin/bookings");
   revalidatePath("/admin/bookings/[id]", "page");
   revalidatePath("/admin/drivers/[id]", "page");
-  revalidatePath("/admin/vehicles");
+  revalidatePath("/admin/vehicles/[id]", "page");
   revalidatePath("/driver");
   return { message: "Dispatch saved." };
 }

@@ -1,27 +1,27 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { formText, isUuid } from "@/lib/admin-bookings/input";
 import { requirePageRole } from "@/lib/auth/authorize";
 import { validAmount } from "@/lib/payments/money";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-const path = "/admin/routes";
+const path = "/admin/shuttle";
 
-function finish(status: string): never {
+function finish(error: { code: string } | null, duplicate: string, failure: string, success: string) {
+  if (error) return { ok: false, message: error.code === "23505" ? duplicate : failure };
   revalidatePath(path);
-  redirect(path + "?result=" + status);
+  return { ok: true, message: success };
 }
 
 export async function addLocation(form: FormData) {
   const client = await requirePageRole("admin");
   const name = formText(form, "name");
-  if (!name || name.length > 120) finish("invalid");
+  if (!name || name.length > 120) return { ok: false, message: "Enter a location name up to 120 characters." };
   const { error } = await client.from("shuttle_locations").insert({
     name, is_airport: form.get("airport") === "on",
   });
-  finish(error?.code === "23505" ? "duplicate" : error ? "error" : "saved");
+  return finish(error, "That location already exists.", "The location could not be saved.", "Location added.");
 }
 
 function routeSettings(form: FormData) {
@@ -38,11 +38,13 @@ export async function saveRoute(form: FormData) {
   const origin = formText(form, "origin");
   const destination = formText(form, "destination");
   const timing = routeSettings(form);
-  if (!timing || !isUuid(origin) || !isUuid(destination) || origin === destination) finish("invalid");
+  if (!timing || !isUuid(origin) || !isUuid(destination) || origin === destination) {
+    return { ok: false, message: "Choose two different locations and enter valid minutes and an optional MYR fare." };
+  }
   const { error } = await client.from("shuttle_routes").insert({
     ...timing, origin, destination, is_active: form.get("active") === "on",
   });
-  finish(error?.code === "23505" ? "duplicate" : error ? "error" : "saved");
+  return finish(error, "That route already exists.", "The route could not be saved.", "Route added.");
 }
 
 async function updateRoute(client: SupabaseClient, id: string, patch: NonNullable<ReturnType<typeof routeSettings>> | { is_active: boolean }) {

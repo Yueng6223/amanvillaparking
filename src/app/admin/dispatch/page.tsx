@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -17,6 +18,8 @@ import { AssignmentToast } from "./assignment-toast";
 import { DriverTimeline } from "./driver-timeline";
 import { DispatchEditor } from "./editor";
 import { StaffingBadge, TripList } from "./trip-list";
+
+export const metadata: Metadata = { title: "Shuttle Dispatch | AmanVilla Parking" };
 
 type Query = Record<string, string | string[] | undefined>;
 const path = "/admin/dispatch";
@@ -56,7 +59,7 @@ function JobOverview({ job }: { job: DispatchJob }) {
       <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
         <div><dt className="font-medium">Requested pickup</dt><dd>{displayDate(job.requested_pickup_at)}</dd></div>
         <div><dt className="font-medium">Scheduled interval</dt><dd>{displayDate(job.scheduled_pickup_at)} to {displayDate(job.expected_end_at)}</dd></div>
-        <div><dt className="font-medium">Demand</dt><dd>{job.passengers} passengers · {job.suitcases} large suitcases</dd></div>
+        <div><dt className="font-medium">Demand</dt><dd>{job.passengers} passengers · {job.suitcases} large suitcases · {job.small_suitcases ?? 0} small suitcases</dd></div>
         {job.flight && <div><dt className="font-medium">Flight</dt><dd>{job.flight}</dd></div>}
         {job.notes && <div><dt className="font-medium">Notes</dt><dd className="whitespace-pre-wrap break-words">{job.notes}</dd></div>}
       </dl>
@@ -65,14 +68,14 @@ function JobOverview({ job }: { job: DispatchJob }) {
         <ul className="space-y-1 rounded-lg bg-slate-50 p-3 text-sm">
           {job.pairs.map(pair => <li key={pair.id}>
             {pair.driver_name ?? "Driver missing"} · {pair.vehicle_name ?? "Vehicle missing"}{pair.plate && " (" + pair.plate + ")"}
-            {pair.seats !== null && " · " + pair.seats + " seats · " + pair.luggage + " large suitcases"}
+            {pair.seats !== null && " · " + pair.seats + " seats · " + pair.luggage + " large and " + (pair.small_luggage ?? 0) + " small suitcases"}
             {pair.driver_issue && <span className="block text-red-700">Driver · {resourceIssues[pair.driver_issue]}</span>}
             {pair.vehicle_issue && <span className="block text-red-700">Vehicle · {resourceIssues[pair.vehicle_issue]}</span>}
           </li>)}
         </ul>
       )}
       {job.editable && !job.fully_staffed && <p className="text-sm font-medium text-amber-900">
-        Staffing needs review. Paired capacity is {job.seats} / {job.passengers} passengers and {job.luggage} / {job.suitcases} large suitcases.
+        Staffing needs review. Paired capacity is {job.seats} / {job.passengers} passengers, {job.luggage} / {job.suitcases} large suitcases, and {job.small_luggage ?? 0} / {job.small_suitcases ?? 0} small suitcases.
       </p>}
       {!!job.issues?.length && <section className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm">
         <h3 className="font-semibold">Driver reports</h3>

@@ -10,7 +10,18 @@ export const statusLabels = {
 export const parkingLabels = { covered: "Covered", uncovered: "Uncovered" } as const;
 export const paymentLabels = financialLabels;
 export const staffingLabels = { full: "Fully Assigned", partial: "Partially Assigned", unassigned: "Unassigned", none: "No Shuttle Required" } as const;
-export const sortLabels = { submitted: "Submission date (latest first)", checkin: "Check-in date (earliest first)", status: "Booking status" } as const;
+export const sortLabels = {
+  submitted: "Submission date (latest first)",
+  reference_asc: "Booking reference (ascending)",
+  reference_desc: "Booking reference (descending)",
+  customer_asc: "Customer (A to Z)",
+  customer_desc: "Customer (Z to A)",
+  checkin: "Check-in date (earliest first)",
+  checkin_desc: "Check-in date (latest first)",
+  checkout_asc: "Check-out date (earliest first)",
+  checkout_desc: "Check-out date (latest first)",
+  status: "Booking status",
+} as const;
 export const operationLabels = { confirm: "Confirm booking", cancel: "Cancel booking", reject: "Reject booking", check_in: "Mark checked in", check_out: "Mark checked out" } as const;
 
 export type Status = keyof typeof statusLabels;
@@ -41,6 +52,7 @@ export type BookingRecord = {
   customer_name: string | null;
   customer_phone: string | null;
   customer_email: string | null;
+  secondary_phone: string | null;
   parking_start_at: string | null;
   parking_end_at: string | null;
   parking_type: ParkingType | null;
@@ -66,6 +78,7 @@ export type BookingVehicle = {
 type Assignment = {
   id: string;
   driver_name: string | null;
+  vehicle_id: string | null;
   vehicle_plate: string | null;
   driver_issue: ResourceIssue | null;
   vehicle_issue: ResourceIssue | null;
@@ -85,6 +98,7 @@ export type BookingJob = {
   destination: string;
   requested_passengers: number | null;
   requested_large_suitcases: number | null;
+  requested_small_suitcases?: number;
   flight_number: string | null;
   notes: string | null;
   assignment_conflict: string | null;
