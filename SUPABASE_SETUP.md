@@ -41,6 +41,7 @@ Run the SQL files in filename order:
 27. `supabase/migrations/202611260027_shuttle_transfer_preferences.sql`
 28. `supabase/migrations/202611260028_transfer_preferences_all_routes.sql`
 29. `supabase/migrations/202611260029_scheduled_parking_pricing.sql`
+30. `supabase/migrations/202611260030_admin_invitation_resend.sql`
 
 You can run each file in the Supabase SQL Editor. Confirm there are no red errors. Do not mark it complete until every statement reports success.
 
@@ -148,17 +149,48 @@ Use `.env.example` for the variable names. Store development values in `.env.loc
 
 - Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from your project. An existing `NEXT_PUBLIC_SUPABASE_ANON_KEY` also works.
 - Set `APP_ORIGIN` to the deployment's HTTPS origin, or `http://localhost:3000` for local development.
-- Set `SUPABASE_SECRET_KEY` only in the server environment. It is used by the Auth admin API to send driver invitations. Profile, roster, and trip queries use the signed-in session and database permissions.
+- Set `SUPABASE_SECRET_KEY` only in the server environment. It is used to send staff invitations and sign the short-lived setup cookie. Profile, roster, and trip queries use the signed-in session and database permissions.
 
 In **Authentication > Configuration**, turn off **Allow new users to sign up**. Keep the email provider enabled. Public visitors can still open `/book` without an account. Staff roles come from `public.user_profiles`.
 
-Set the Auth **Site URL** to the app origin and add the exact `/auth/invite` URL to the Auth redirect allow list. In **Authentication > Email Templates > Invite user**, use this link with your deployment origin. Configure custom SMTP for production and turn off Auth email link tracking.
+In **Authentication > URL Configuration**, set the shared project's **Site URL** to `https://amanvillaparking.onrender.com` with no trailing slash. Add these exact **Redirect URLs**:
+
+- `https://amanvillaparking.onrender.com/auth/invite`
+- `https://amanvillaparking.onrender.com/auth/invite/recovery`
+- `http://localhost:3000/auth/invite`
+- `http://localhost:3000/auth/invite/recovery`
+
+Set Render's `APP_ORIGIN=https://amanvillaparking.onrender.com` and the local `.env.local` value to `APP_ORIGIN=http://localhost:3000`. For a separate local Supabase project, set its Site URL to `http://localhost:3000` so Dashboard invitations go there as well. Use the same hostname when issuing and opening a local invitation.
+
+In **Authentication > Email Templates > Invite user**, set the subject to **Your AmanVilla staff invitation** and replace the full body with:
 
 ```html
-<a href="https://your-amanvilla-domain.example/auth/invite?token_hash={{ .TokenHash }}">Accept your AmanVilla invitation</a>
+<h2>You're invited to AmanVilla</h2>
+<p>Open your invitation to set your staff password.</p>
+{{ if or (eq .RedirectTo "https://amanvillaparking.onrender.com/auth/invite") (eq .RedirectTo "http://localhost:3000/auth/invite") }}
+<p><a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}">Accept invitation</a></p>
+{{ else }}
+<p><a href="{{ .SiteURL }}/auth/invite?token_hash={{ .TokenHash }}">Accept invitation</a></p>
+{{ end }}
+<p>If you weren't expecting this email, you can ignore it.</p>
 ```
 
-The link opens a confirmation form before consuming the invitation. Keep invitation URLs private and redact query strings for `/auth/invite` in request logs and analytics.
+In **Reset password**, use the subject **Set or reset your AmanVilla password**. This template sends confirmed, passwordless administrators to the same setup screen and keeps the standard Supabase link for other password resets:
+
+```html
+{{ if or (eq .RedirectTo "https://amanvillaparking.onrender.com/auth/invite/recovery") (eq .RedirectTo "http://localhost:3000/auth/invite/recovery") }}
+<h2>Finish setting up your AmanVilla account</h2>
+<p><a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}">Continue password setup</a></p>
+{{ else }}
+<h2>Reset your password</h2>
+<p><a href="{{ .ConfirmationURL }}">Reset password</a></p>
+{{ end }}
+<p>If you weren't expecting this email, you can ignore it.</p>
+```
+
+For a staging domain, add its matching exact URLs to the allow list and to the appropriate template conditions before testing. Configure custom SMTP for production and turn off Auth email link tracking. The confirmation page consumes the token only after the recipient presses **Accept invitation**. Keep invitation URLs private and redact query strings for both invitation paths in request logs and analytics.
+
+After migration 030 and the matching app deployment, open **Administrators** and use **Resend invitation** beside a user marked **Password setup pending**. An unconfirmed user receives a fresh invite. A confirmed user who still lacks a password receives a setup recovery link for the same account. Have the recipient open the latest link, set and confirm a password, sign out, and verify email/password sign-in. Existing emails keep their original URLs.
 
 ## 8. Bootstrap the first admin
 

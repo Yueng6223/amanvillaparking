@@ -10,6 +10,8 @@ import { encodeReply } from "next/dist/compiled/react-server-dom-turbopack/clien
 const profiles = {
   admin: { role: "admin", is_active: true },
   driver: { role: "driver", is_active: true },
+  invitee: { role: "admin", is_active: true },
+  former: { role: "admin", is_active: false },
 };
 
 const managedBooking = "126597e9-7a4e-47d7-9dc1-d50aa57f9fa0";
@@ -71,8 +73,13 @@ const understaffedDispatchTrip = {
 const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
 const expires = Math.floor(Date.now() / 1000) + 3600;
 const tokens = Object.fromEntries(Object.keys(profiles).map(role => [
-  role, `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ sub: role, exp: expires })}.c2ln`,
+  role, `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ sub: role, exp: expires, session_id: "session-" + role })}.c2ln`,
 ]));
+
+function authSession(role) {
+  return { access_token: tokens[role], refresh_token: "test-refresh", expires_in: 3600,
+    expires_at: expires, token_type: "bearer", user: { id: role, aud: "authenticated" } };
+}
 
 function sessionCookie(role) {
   return `sb-127-auth-token=base64-${encode({
@@ -91,6 +98,10 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const bookingQuotes = [];
   const adminBookingRequests = [];
   const adminInvitations = [];
+  const recoveryInvitations = [];
+  const invitationVerifications = [];
+  const savedPasswords = {};
+  let inviteConfirmed = false;
   const linkedAdmins = [];
   const removedAdmins = [];
   const parkingRateChanges = [];
@@ -152,15 +163,41 @@ test("production routes enforce authorization and private caching", { timeout: 3
       const payload = JSON.parse(Buffer.concat(chunks).toString());
       adminInvitations.push({ email: payload.email, redirect: new URL(request.url, "http://localhost").searchParams.get("redirect_to") });
       response.end(JSON.stringify({ id: newAdminId, email: payload.email }));
+    } else if (request.url.split("?")[0] === "/auth/v1/recover") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const payload = JSON.parse(Buffer.concat(chunks).toString());
+      recoveryInvitations.push({ email: payload.email, redirect: new URL(request.url, "http://localhost").searchParams.get("redirect_to") });
+      response.end("{}");
+    } else if (request.url === "/auth/v1/verify") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const payload = JSON.parse(Buffer.concat(chunks).toString());
+      if (invitationVerifications.some(previous => previous.token_hash === payload.token_hash) || payload.token_hash.startsWith("expired")) {
+        return response.writeHead(403).end(JSON.stringify({ error_code: "otp_expired" }));
+      }
+      invitationVerifications.push(payload);
+      const recipient = payload.token_hash.startsWith("driver") ? "driver"
+        : payload.token_hash.startsWith("former") ? "former" : "invitee";
+      response.end(JSON.stringify(authSession(recipient)));
     } else if (request.url === "/auth/v1/token?grant_type=password") {
       loginRequests++;
-      response.end(JSON.stringify({
-        access_token: tokens.admin, refresh_token: "test-refresh", expires_in: 3600,
-        expires_at: expires, token_type: "bearer", user: { id: "admin", aud: "authenticated" },
-      }));
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const { email, password } = JSON.parse(Buffer.concat(chunks).toString());
+      if (email === "new.admin@example.test") {
+        if (password !== savedPasswords.invitee) return response.writeHead(400).end(JSON.stringify({ error_code: "invalid_credentials" }));
+        return response.end(JSON.stringify(authSession("invitee")));
+      }
+      response.end(JSON.stringify(authSession("admin")));
     } else if (!role) {
       response.writeHead(401).end("{}");
     } else if (request.url === "/auth/v1/user") {
+      if (request.method === "PUT") {
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        savedPasswords[role] = JSON.parse(Buffer.concat(chunks).toString()).password;
+      }
       response.end(JSON.stringify({ id: role, aud: "authenticated" }));
     } else if (request.url.startsWith("/rest/v1/user_profiles?")) {
       const selected = new URL(request.url, "http://localhost").searchParams.get("select");
@@ -174,6 +211,14 @@ test("production routes enforce authorization and private caching", { timeout: 3
       for await (const chunk of request) chunks.push(chunk);
       const { p_email: email } = JSON.parse(Buffer.concat(chunks).toString());
       response.end(JSON.stringify(email !== "existing@example.test"));
+    } else if (request.url === "/rest/v1/rpc/admin_pending_invitations" && role === "admin") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const { p_user_id: id } = JSON.parse(Buffer.concat(chunks).toString());
+      response.end(JSON.stringify(!savedPasswords.invitee && (!id || id === newAdminId)
+        ? [{ id: newAdminId, email: "new.admin@example.test", email_confirmed: inviteConfirmed }] : []));
+    } else if (request.url === "/rest/v1/rpc/can_complete_admin_invitation") {
+      response.end(JSON.stringify(role === "invitee" && inviteConfirmed && !savedPasswords.invitee));
     } else if (request.url === "/rest/v1/rpc/admin_link_admin_invite" && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -688,6 +733,64 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(await postAdminInvite("admin", "NEW.Admin@example.test"), /Administrator invitation sent/);
   assert.deepEqual(adminInvitations, [{ email: "new.admin@example.test", redirect: "http://localhost:3000/auth/invite" }]);
   assert.deepEqual(linkedAdmins, [{ p_user_id: newAdminId, p_email: "new.admin@example.test", p_full_name: "New Admin Fixture" }]);
+
+  async function postAction(path, name, fields, cookie, initial = "") {
+    const [action] = Object.entries(references.node).find(([, record]) => record.exportedName === name);
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) form.set(key, value);
+    return fetch(origin + path, {
+      method: "POST", redirect: "manual", body: await encodeReply([initial, form]),
+      headers: { Origin: origin, "Next-Action": action, Accept: "text/x-component", ...(cookie ? { cookie } : {}) },
+    });
+  }
+  const resend = (role, id = newAdminId) => postAction(invitePage, "resendAdministratorInvitation",
+    { administratorId: id }, sessionCookie(role), { ok: false, message: "" });
+  assert.match(await (await resend("driver")).text(), /Active admin access is required/);
+  assert.match(await (await resend("admin", otherAdminId)).text(), /no longer has a pending invitation/);
+  assert.match(await (await resend("admin")).text(), /new password setup link was sent/);
+  assert.deepEqual(adminInvitations[1], adminInvitations[0]);
+  assert.equal(linkedAdmins.length, 1);
+  inviteConfirmed = true;
+  assert.match(await (await resend("admin")).text(), /new password setup link was sent/);
+  assert.deepEqual(recoveryInvitations, [{ email: "new.admin@example.test", redirect: "http://localhost:3000/auth/invite/recovery" }]);
+  assert.equal(linkedAdmins.length, 1);
+
+  const recovery = "/auth/invite/recovery";
+  const setup = "/auth/invite/setup";
+  const token = name => name.padEnd(64, "a");
+  const accept = (value, flow = "invite") => postAction(flow === "recovery" ? recovery : "/auth/invite",
+    "acceptInvite", { token: value, flow });
+  const setupRequest = cookie => fetch(origin + setup, { headers: { cookie } });
+  const responseCookies = response => response.headers.getSetCookie().map(cookie => cookie.split(";", 1)[0]).join("; ");
+  const formPage = await get(recovery + "?token_hash=" + token("recipient"));
+  assert.match(await formPage.text(), /Accept invitation/);
+  assert.match(formPage.headers.get("cache-control"), /no-store/);
+  assert.equal(invitationVerifications.length, 0, "opening a link must leave the token usable");
+  assert.match(await (await get("/auth/invite?token_hash=bad")).text(), /invitation link is invalid/);
+  assert.match(await (await accept(token("expired"))).text(), /invalid, expired, or already used/);
+  assert.match(await (await accept(token("former"))).text(), /Staff access is not ready/);
+  assert.match(await (await get(setup, "admin")).text(), /missing or expired/);
+
+  const accepted = await accept(token("recipient"), "recovery");
+  assert.match(accepted.headers.get("x-action-redirect"), /\/auth\/invite\/setup/);
+  const invitedCookie = responseCookies(accepted);
+  assert.match(invitedCookie, /amanvilla-invite-session=recovery\.session-invitee\./);
+  assert.match(invitedCookie, /sb-127-auth-token=/);
+  assert.match(await (await setupRequest(invitedCookie)).text(), /Confirm password/);
+  const setPassword = (cookie, password, confirmation = password) => postAction(setup, "setInvitedPassword", { password, confirmation }, cookie);
+  assert.match(await (await setPassword(sessionCookie("admin"), "First password 123")).text(), /setup session has expired/);
+  assert.match(await (await setPassword(invitedCookie, "First password 123", "Mismatch 1234")).text(), /passwords do not match/);
+  assert.equal(savedPasswords.invitee, undefined);
+  assert.match((await setPassword(invitedCookie, "First password 123")).headers.get("x-action-redirect"), /^\/admin/);
+  assert.match(await (await accept(token("recipient"), "recovery")).text(), /already used/);
+  assert.match(await (await resend("admin")).text(), /no longer has a pending invitation/);
+  const laterLogin = await postAction("/login", "login", { email: "new.admin@example.test", password: "First password 123" });
+  assert.match(laterLogin.headers.get("x-action-redirect"), /^\/admin/);
+  assert.match(responseCookies(laterLogin), /sb-127-auth-token=/);
+  const driverInvitation = await accept(token("driver"));
+  assert.match(driverInvitation.headers.get("x-action-redirect"), /\/auth\/invite\/setup/);
+  assert.match((await setPassword(responseCookies(driverInvitation), "Driver password 123")).headers.get("x-action-redirect"), /^\/driver/);
+
   const [removeAdminAction] = Object.entries(references.node).find(([, record]) => record.exportedName === "removeAdministrator");
   async function postAdminRemoval(role) {
     const form = new FormData();

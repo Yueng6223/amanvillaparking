@@ -15,7 +15,8 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     create role authenticated;
     create role service_role bypassrls;
     create schema auth;
-    create table auth.users (id uuid primary key, email text, invited_at timestamptz);
+    create table auth.users (id uuid primary key, email text, invited_at timestamptz, email_confirmed_at timestamptz,
+      encrypted_password text, banned_until timestamptz, deleted_at timestamptz);
     create function auth.uid() returns uuid language sql stable as $$
       select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid;
     $$;
@@ -1001,11 +1002,17 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     `);
     const prepare = email => rows("select public.admin_prepare_admin_invite($1) as ready", [email]);
     const link = (target, email) => rows("select public.admin_link_admin_invite($1,$2,'New Admin')", [id(target), email]);
+    const pending = target => rows("select * from public.admin_pending_invitations($1)", [id(target)]);
+    const canComplete = () => rows("select public.can_complete_admin_invitation() as allowed");
     await setDatabaseRole("anon");
     await assert.rejects(prepare("available@example.test"), { code: "42501" });
+    await assert.rejects(pending(950), { code: "42501" });
+    await assert.rejects(canComplete(), { code: "42501" });
     await setDatabaseRole("authenticated", id(181));
     await assert.rejects(prepare("available@example.test"), { code: "42501" });
     await assert.rejects(link(950, "auth-invite@example.test"), { code: "42501" });
+    await assert.rejects(pending(950), { code: "42501" });
+    assert.deepEqual(await canComplete(), [{ allowed: false }]);
     await setDatabaseRole("authenticated", id(1));
     assert.deepEqual(await prepare(" New.Admin@Example.test "), [{ ready: true }]);
     assert.deepEqual(await prepare("AUTH-INVITE@example.test"), [{ ready: false }]);
@@ -1014,6 +1021,9 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     await assert.rejects(link(951, "uninvited@example.test"), { code: "AI001" });
     await assert.rejects(link(4, "guest-a@example.test"), { code: "23505" });
     await link(950, "AUTH-INVITE@example.test");
+    assert.deepEqual(await pending(950), [{ id: id(950), email: "auth-invite@example.test", email_confirmed: false }]);
+    assert.deepEqual(await pending(4), []);
+    assert.deepEqual(await canComplete(), [{ allowed: false }]);
     await assert.rejects(link(950, "auth-invite@example.test"), { code: "23505" });
     assert.deepEqual(await rows("select role, is_active from public.user_profiles where id = $1", [id(950)]),
       [{ role: "admin", is_active: true }]);
@@ -1022,6 +1032,15 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
       [{ actor_profile_id: id(1), action: "insert" }]);
     await setDatabaseRole("authenticated", id(950));
     assert.deepEqual(await rows("select public.is_admin() as admin"), [{ admin: true }]);
+    assert.deepEqual(await canComplete(), [{ allowed: false }]);
+    await db.exec(`reset role; update auth.users set email_confirmed_at=now() where id='${id(950)}'`);
+    await setDatabaseRole("authenticated", id(950));
+    assert.deepEqual(await canComplete(), [{ allowed: true }]);
+    assert.equal((await pending(950))[0].email_confirmed, true);
+    await db.exec(`reset role; update auth.users set encrypted_password='test-credential-present' where id='${id(950)}'`);
+    await setDatabaseRole("authenticated", id(950));
+    assert.deepEqual(await canComplete(), [{ allowed: false }]);
+    assert.deepEqual(await pending(950), []);
   });
 
   await t.test("removing an administrator revokes access and preserves their account and audit history", async () => {

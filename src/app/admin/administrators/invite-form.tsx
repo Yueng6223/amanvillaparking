@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { inviteAdministrator, removeAdministrator } from "./actions";
+import { inviteAdministrator, removeAdministrator, resendAdministratorInvitation } from "./actions";
 
 const input = "mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm";
 
@@ -21,6 +21,20 @@ export function AdministratorInviteForm() {
       </button>
     </fieldset>
     {result.message && <p role={result.ok ? "status" : "alert"} className={result.ok ? "text-sm text-teal-800" : "text-sm text-red-700"}>
+      {result.message}
+    </p>}
+  </form>;
+}
+
+export function ResendAdministratorInvitation({ id, name }: { id: string; name: string }) {
+  const [result, action, pending] = useActionState(resendAdministratorInvitation, { ok: false, message: "" });
+  return <form action={action}>
+    <input type="hidden" name="administratorId" value={id} />
+    <button type="submit" disabled={pending} aria-label={"Resend invitation for " + name}
+      className="rounded-lg border border-teal-200 px-3 py-2 text-sm font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-60">
+      {pending ? "Sending…" : "Resend invitation"}
+    </button>
+    {result.message && <p role={result.ok ? "status" : "alert"} className={result.ok ? "mt-2 text-sm text-teal-800" : "mt-2 text-sm text-red-700"}>
       {result.message}
     </p>}
   </form>;
