@@ -53,6 +53,14 @@ export async function manageResource(kind: ResourceKind, id: string | null, _pre
       params = { p_id: id, p_name: name, p_plate: plate, p_type: type, p_passengers: passengers, p_suitcases: suitcases, p_active: active };
       if (small !== undefined) params.p_small_suitcases = small;
     }
+  } else if (option === "profile" && kind === "vehicle" && id) {
+    const name = get("name");
+    const seats = whole(get("passengers"), 1, 32767);
+    const large = whole(get("suitcases"), 0, 32767);
+    const small = whole(get("smallSuitcases"), 0, 32767);
+    if (!name || name.length > 80 || seats === null || large === null || small === null) return failure("Check the profile name and capacities.");
+    rpc = "admin_save_vehicle_capacity_profile";
+    params = { p_vehicle: id, p_profile: entry, p_name: name, p_seats: seats, p_large: large, p_small: small, p_active: get("active") === "on" };
   } else if (option === "shift" && kind === "driver" && id) {
     const day = whole(get("day"), 0, 6);
     const start = get("shiftStart");

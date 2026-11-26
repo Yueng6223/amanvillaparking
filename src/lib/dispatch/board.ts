@@ -8,6 +8,11 @@ export type TripReport = { kind: "delay" | "problem"; description: string; creat
 const boardSize = 40;
 const parallelPages = 4;
 
+export async function readStaffingQueue(client: SupabaseClient, page: number) {
+  const { data, error } = await client.rpc("admin_dispatch_staffing_queue", { p_page: page });
+  return error ? null : data as { total: number; page: number; jobs: DispatchJob[] } | null;
+}
+
 export async function readDispatchBoard(client: SupabaseClient, from: string, to: string) {
   async function load(page: number) {
     const { data, error } = await client.rpc("admin_dispatch_board", {

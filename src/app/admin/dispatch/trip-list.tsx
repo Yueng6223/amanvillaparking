@@ -50,7 +50,8 @@ export function TripList({ jobs, reports, now, jobHref, empty, expanded }: {
               {report?.kind === "problem" && <Badge tone="amber">Driver reported a problem</Badge>}
             </div>
             {job.pairs.map(pair => <p key={pair.id} className="break-words text-sm text-slate-700">
-              {pair.driver_name ?? "Driver missing"} · {pair.vehicle_name ?? "Vehicle missing"}{pair.plate ? " (" + pair.plate + ")" : ""}
+              {pair.driver_name ?? "Driver not assigned"} · {pair.vehicle_name ?? "Vehicle not assigned"}{pair.plate ? " (" + pair.plate + ")" : ""}
+              {pair.profile_name && " · " + pair.profile_name}
               {pair.driver_issue && <span className="block text-xs text-red-800">Driver: {resourceIssues[pair.driver_issue]}</span>}
               {pair.vehicle_issue && <span className="block text-xs text-red-800">Vehicle: {resourceIssues[pair.vehicle_issue]}</span>}
             </p>)}

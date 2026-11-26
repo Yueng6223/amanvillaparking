@@ -15,7 +15,8 @@ function mutationError(error: { code: string; message: string }) {
   if (error.code === "PR001") return "Configure the booking rates in Pricing & Discounts.";
   if (error.code === "PR002") return "Pricing changed. Review the updated quote before saving.";
   if (error.code === "PR005") return "Set a fare for the selected route in Shuttle Routes.";
-  if (error.code === "PR006") return "The configured shuttle fleet cannot accommodate these passenger and luggage counts. Arrange the trip with AmanVilla before saving.";
+  if (error.code === "PR006") return "Shuttle vehicles cannot cover these trips at the requested times. Review the vehicle schedule and pickup times.";
+  if (error.code === "TR001") return "Choose a transfer arrangement for each shuttle.";
   if (error.code === "PR007") return "Check the passenger and luggage counts.";
   if (error.code === "PH001") return "Check the booking phone numbers and try again.";
   if (error.code === "AV002") return "Review the shuttle staffing warning before confirming.";
@@ -78,13 +79,29 @@ export async function saveBooking(id: string, version: string, _previous: string
   redirect(basePath + "/" + data);
 }
 
+export async function reviewVehicleConfirmation(id: string, version: string) {
+  const { client, status } = await checkAccess("admin");
+  if (status !== 200) return { error: "Active admin access is required." };
+  if (!isUuid(id) || !version) return { error: "Invalid booking." };
+  const { data, error } = await client.rpc("admin_preview_vehicle_confirmation", { p_id: id, p_version: version });
+  return error ? { error: mutationError(error) } : { quote: data as BookingQuote | null };
+}
+
 export async function changeBooking(id: string, version: string, _previous: string, form: FormData) {
   const { client, status } = await checkAccess("admin");
   if (status !== 200) return "Active admin access is required.";
   if (!isUuid(id) || !version || formText(form, "confirmed") !== "on") return "Confirm the change before continuing.";
   const input = transitionInput(form);
   if (!input) return "Enter a reason for cancelling or rejecting a booking.";
-  const { error } = await client.rpc("admin_booking_transition", {
+  let approved: unknown = null;
+  if (input.operation === "confirm" && formText(form, "approvedQuote")) {
+    if (formText(form, "customerApproved") !== "on") return "Record the customer’s approval before confirming.";
+    try { approved = JSON.parse(formText(form, "approvedQuote")); }
+    catch { return "Review the updated quote before confirming."; }
+  }
+  const { error } = input.operation === "confirm" ? await client.rpc("admin_confirm_with_vehicle_quote", {
+    p_id: id, p_version: version, p_approved: approved,
+  }) : await client.rpc("admin_booking_transition", {
     p_id: id, p_version: version, p_operation: input.operation, p_reason: input.reason, p_reviewed_staffing: input.reviewed,
   });
   if (error) return mutationError(error);

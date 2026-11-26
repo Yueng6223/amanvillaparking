@@ -11,7 +11,8 @@ import { Badge, Card, PageHeader } from "@/components/ui";
 import { requirePageRole } from "@/lib/auth/authorize";
 import { isUuid } from "@/lib/admin-bookings/input";
 import { basePath, displayDate, displayStatus, parkingLabels, staffingLabels, statusLabels, type BookingDetail } from "@/lib/admin-bookings/model";
-import { activeShuttleRoutes } from "@/lib/booking/route-catalog";
+import { activeShuttleRoutes, savedShuttleRoutes } from "@/lib/booking/route-catalog";
+import { transferLabel } from "@/lib/booking/transfers";
 import { BookingEditor, BookingOperations } from "../editor";
 
 export const metadata: Metadata = { title: "Booking Details | AmanVilla Parking" };
@@ -78,6 +79,7 @@ function ShuttleOverview({ detail }: { detail: BookingDetail }) {
         <section key={job.id} className="space-y-2 rounded-lg border border-slate-200 p-3 text-sm">
           <h3 className="font-semibold">{job.job_type === "departure" ? "Departure" : "Return"} · {job.status.replaceAll("_", " ")}</h3>
           <p>{job.pickup_location} to {job.destination}</p>
+          <p>Transfer arrangement · {transferLabel(job.transfer_preference, job.job_type)}</p>
           <p>Requested pickup {displayDate(job.requested_pickup_at)}</p>
           <p>Scheduled pickup {displayDate(job.scheduled_pickup_at)} · End {displayDate(job.expected_end_at)}</p>
           <p>{job.requested_passengers ?? detail.booking.passenger_count} passengers · {job.requested_large_suitcases ?? detail.booking.large_suitcase_count} large suitcases · {job.requested_small_suitcases ?? 0} small suitcases</p>
@@ -141,6 +143,8 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
   const { booking } = detail;
   const latestQuote = quotes.data?.[0] as { revision: number; quote: BookingQuote; quoted_at: string } | undefined;
   const editable = ["draft", "pending_confirmation", "confirmed"].includes(booking.status);
+  const missingRoutes = detail.jobs.flatMap(job => job.route_id && !routes.some(route => route.id === job.route_id) ? [job.route_id] : []);
+  const editorRoutes = editable ? [...routes, ...await savedShuttleRoutes(client, missingRoutes)] : routes;
   return (
     <>
       {back}
@@ -151,7 +155,7 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
         </Link>} />
       <div className="space-y-4">
         <BookingOverview detail={detail} />
-        <BookingOperations detail={{ booking, staffing: detail.staffing }} key={"actions-" + booking.updated_at} />
+        <BookingOperations detail={{ booking, staffing: detail.staffing }} quote={latestQuote?.quote} key={"actions-" + booking.updated_at} />
         <ShuttleOverview detail={detail} />
         {latestQuote && <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
           <h2 className="font-semibold">Saved booking quote</h2>
@@ -161,7 +165,7 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
         <PaymentSection booking={id} summary={payment.error ? null : payment.data as PaymentSummary | null} today={malaysiaDate(new Date())} />
         {editable && <details className="rounded-xl border border-slate-200 bg-white p-4" key={"editor-" + booking.updated_at}>
           <summary className="cursor-pointer font-semibold">Edit booking details</summary>
-          <div className="mt-4"><BookingEditor routes={routes} quote={latestQuote?.quote} detail={{ booking, vehicles: detail.vehicles, jobs: detail.jobs }} /></div>
+          <div className="mt-4"><BookingEditor routes={editorRoutes} quote={latestQuote?.quote} detail={{ booking, vehicles: detail.vehicles, jobs: detail.jobs }} /></div>
         </details>}
         <AuditHistory detail={detail} />
       </div>

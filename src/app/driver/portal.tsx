@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, useTransition, type FormEvent
 import { Badge, Card } from "@/components/ui";
 import { driverCopy, type DriverLanguage } from "@/lib/driver/copy";
 import { contactLinks, progressNext, tripsInWindow, type DriverJob, type DriverSchedule, type ScheduleView } from "@/lib/driver/model";
+import { transferCopy, transferLabel } from "@/lib/booking/transfers";
 import { saveTripUpdate } from "./actions";
 
 const timeZone = "Asia/Kuala_Lumpur";
@@ -104,6 +105,12 @@ function TripCard({ job, refresh, language }: { job: DriverJob; refresh: () => P
         <div><dt className="font-semibold">{t.pickup}</dt><dd>{job.pickup_location ?? "—"}</dd></div>
         <div><dt className="font-semibold">{t.destination}</dt><dd>{job.destination ?? "—"}</dd></div>
         <div><dt className="font-semibold">{t.load}</dt><dd>{job.passengers ?? "—"} {t.passengers} · {job.suitcases ?? "—"} {t.suitcases} · {job.small_suitcases ?? 0} {t.smallSuitcases}</dd></div>
+        <div><dt className="font-semibold">{transferCopy[language].arrangement}</dt>
+          <dd>{transferLabel(job.transfer_preference, job.transfer_preference === "car_collection_first" ? "return" : job.direction ?? "departure", language)}</dd></div>
+        {job.quoted_vehicle_count != null && <div>
+          <dt className="font-semibold">{language === "ms" ? "Kenderaan dalam sebut harga" : "Vehicles in the quote"}</dt>
+          <dd>{job.quoted_vehicle_count}</dd>
+        </div>}
         <div><dt className="font-semibold">{t.vehicle}</dt><dd>{job.vehicle_name ?? "—"}{job.vehicle_plate && " · " + job.vehicle_plate}</dd></div>
         {job.flight && <div><dt className="font-semibold">{t.flight}</dt><dd>{job.flight}</dd></div>}
         {job.other_drivers.length > 0 && <div><dt className="font-semibold">{t.otherDrivers}</dt><dd>{job.other_drivers.join(", ")}</dd></div>}

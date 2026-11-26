@@ -6,4 +6,5 @@ export type ShuttleRoute = {
   destination: ShuttleLocation;
   estimated_duration_minutes: number;
   buffer_minutes: number;
+  is_active?: boolean;
 };

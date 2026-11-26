@@ -87,6 +87,7 @@ type Assignment = {
 };
 
 export type BookingJob = {
+  transfer_preference?: import("@/lib/booking/transfers").TransferPreference | null;
   id: string;
   job_type: Direction;
   status: ShuttleJobStatus;

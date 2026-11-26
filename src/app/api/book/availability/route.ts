@@ -1,13 +1,15 @@
 ﻿import { publicSupabaseConfig } from "@/lib/auth/config";
 import { createClient } from "@supabase/supabase-js";
 import { isCalendarDate } from "@/lib/parking/calendar";
-import { parsePreview, queryShuttleSelection, validShuttleSelection } from "@/lib/booking/pricing";
+import { parsePreview, pricedShuttleDemand, queryShuttleSelection, validShuttleSelection } from "@/lib/booking/pricing";
 
 export async function GET(request: Request) {
   const query = new URL(request.url).searchParams;
   const shuttle = queryShuttleSelection(query, "shuttle");
+  const returnShuttle = queryShuttleSelection(query, "shuttleReturn");
   const type = query.get("type");
-  if (shuttle ? !validShuttleSelection(shuttle) : type !== "covered" && type !== "uncovered") {
+  if ((returnShuttle && (!shuttle || !validShuttleSelection(returnShuttle)))
+    || (shuttle ? !validShuttleSelection(shuttle) : type !== "covered" && type !== "uncovered")) {
     return Response.json({ error: "invalid" }, { status: 400 });
   }
 
@@ -24,7 +26,10 @@ export async function GET(request: Request) {
   try {
     const { url, key } = publicSupabaseConfig();
     const client = createClient(url, key, { auth: { persistSession: false } });
-    const { data, error } = shuttle ? await client.rpc("preview_shuttle_vehicle_quote", { p_route: shuttle.routeId, p_demand: shuttle.demand })
+    const { data, error } = shuttle && returnShuttle ? await client.rpc("preview_shuttle_pair_quote", {
+      p_departure_route: shuttle.routeId, p_return_route: returnShuttle.routeId,
+      p_departure_demand: pricedShuttleDemand(shuttle), p_return_demand: pricedShuttleDemand(returnShuttle),
+    }) : shuttle ? await client.rpc("preview_shuttle_vehicle_quote", { p_route: shuttle.routeId, p_demand: pricedShuttleDemand(shuttle) })
       : preview
       ? await client.rpc("preview_booking_quote", preview)
       : await client.rpc("booking_calendar", { p_month: month + "-01", p_type: type });

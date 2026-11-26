@@ -11,26 +11,28 @@ import { checkDispatch, saveDispatch } from "./actions";
 const field = "mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
 const secondary = "rounded-lg border border-slate-300 p-2.5 text-sm font-medium disabled:opacity-60";
 const primary = "rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60";
-type Pair = { key: string; driverId: string; vehicleId: string };
+type Pair = { key: string; driverId: string; vehicleId: string; profileId: string };
 
 export function DispatchEditor({ job, initial, savedHref }: { job: DispatchJob; initial: { result?: Availability; error?: string }; savedHref: string }) {
   const router = useRouter();
   const hasInterval = !!job.dispatch_start && !!job.dispatch_end;
   const [pairs, setPairs] = useState<Pair[]>(() => job.pairs.length ? job.pairs.map(pair => ({
-    key: pair.id, driverId: pair.driver_id ?? "", vehicleId: pair.vehicle_id ?? "",
-  })) : initial.result ? [{ key: "initial", driverId: "", vehicleId: "" }] : []);
+    key: pair.id, driverId: pair.driver_id ?? "", vehicleId: pair.vehicle_id ?? "", profileId: pair.capacity_profile_id ?? "",
+  })) : initial.result ? [{ key: "initial", driverId: "", vehicleId: "", profileId: "" }] : []);
   const [availability, setAvailability] = useState<Availability | null>(initial.result ?? null);
   const [error, setError] = useState(initial.error ?? "");
   const [operation, setOperation] = useState<"check" | "save">("check");
   const [pending, run] = useTransition();
   const nextPair = useRef(0);
+  const vehiclePlan = job.vehicle_plan ?? [];
 
   const capacities = pairs.reduce((totals, pair) => {
     const vehicle = availability?.resources.vehicles.find(item => item.id === pair.vehicleId);
-    return { seats: totals.seats + (vehicle?.passenger_capacity ?? 0), luggage: totals.luggage + (vehicle?.large_suitcase_capacity ?? 0),
-      small: totals.small + (vehicle?.small_suitcase_capacity ?? 0) };
+    const capacity = pair.profileId ? vehicle?.profiles?.find(profile => profile.id === pair.profileId) : vehicle;
+    return { seats: totals.seats + (capacity?.passenger_capacity ?? 0), luggage: totals.luggage + (capacity?.large_suitcase_capacity ?? 0),
+      small: totals.small + (capacity?.small_suitcase_capacity ?? 0) };
   }, { seats: 0, luggage: 0, small: 0 });
-  const incomplete = pairs.some(pair => !pair.driverId || !pair.vehicleId);
+  const incomplete = pairs.some(pair => !pair.vehicleId);
   const conflict = availability && pairs.some(pair =>
     (pair.driverId && !availability.resources.drivers.some(option => option.id === pair.driverId && !option.issue))
     || (pair.vehicleId && !availability.resources.vehicles.some(option => option.id === pair.vehicleId && !option.issue)));
@@ -54,9 +56,11 @@ export function DispatchEditor({ job, initial, savedHref }: { job: DispatchJob; 
     const data = new FormData(event.currentTarget);
     data.delete("driverId");
     data.delete("vehicleId");
+    data.delete("profileId");
     for (const pair of pairs) {
       data.append("driverId", pair.driverId);
       data.append("vehicleId", pair.vehicleId);
+      data.append("profileId", pair.profileId);
     }
     setOperation("save");
     setError("");
@@ -67,8 +71,9 @@ export function DispatchEditor({ job, initial, savedHref }: { job: DispatchJob; 
     });
   }
 
-  function updatePair(key: string, fieldName: "driverId" | "vehicleId", value: string) {
-    setPairs(current => current.map(pair => pair.key === key ? { ...pair, [fieldName]: value } : pair));
+  function updatePair(key: string, fieldName: "driverId" | "vehicleId" | "profileId", value: string) {
+    setPairs(current => current.map(pair => pair.key !== key ? pair
+      : fieldName === "vehicleId" ? { ...pair, vehicleId: value, profileId: "" } : { ...pair, [fieldName]: value }));
   }
 
   return (
@@ -92,16 +97,20 @@ export function DispatchEditor({ job, initial, savedHref }: { job: DispatchJob; 
             <h3 className="font-semibold">{availability.recommendation.choices.length ? "Suggested vehicles" : "Staffing shortage"}</h3>
             <p>{availability.recommendation.availableDrivers} available drivers · {availability.recommendation.availableVehicles} available vehicles</p>
             {availability.recommendation.choices.length > 0 && <ul className="list-inside list-disc">
-              {availability.recommendation.choices.map(vehicle => <li key={vehicle.id}>{vehicle.name} · {vehicle.seats} seats · {vehicle.luggage} large and {vehicle.smallLuggage ?? 0} small suitcases</li>)}
+              {availability.recommendation.choices.map(vehicle => <li key={vehicle.id}>{vehicle.name}{vehicle.profileName && " · " + vehicle.profileName} · {vehicle.seats} seats · {vehicle.luggage} large and {vehicle.smallLuggage ?? 0} small suitcases</li>)}
             </ul>}
             {availability.recommendation.reasons.map(reason => <p key={reason}>{reason}</p>)}
             {availability.recommendation.choices.length > 0 && <button type="button" className={secondary} onClick={() => {
               const suggested = availability.recommendation.choices.map(vehicle => ({
-                key: "suggested-" + nextPair.current++, driverId: "", vehicleId: vehicle.id,
+                key: "suggested-" + nextPair.current++, driverId: "", vehicleId: vehicle.id, profileId: vehicle.profileId ?? "",
               }));
               setPairs(suggested);
             }}>Use vehicles in assignment draft</button>}
           </section>
+          {vehiclePlan.length > 0 && <button type="button" className={secondary} onClick={() => setPairs(vehiclePlan.map(vehicle => ({
+            key: "planned-" + nextPair.current++, driverId: pairs.find(pair => pair.vehicleId === vehicle.id)?.driverId ?? "",
+            vehicleId: vehicle.id, profileId: vehicle.profileId,
+          })))}>Use reservation vehicle plan</button>}
           {pairs.map((pair, index) => (
             <fieldset key={pair.key} className="rounded-lg border border-slate-200 p-3">
               <legend className="px-1 text-sm font-semibold">Pair {index + 1}</legend>
@@ -112,6 +121,14 @@ export function DispatchEditor({ job, initial, savedHref }: { job: DispatchJob; 
                 <VehicleSelector options={availability.resources.vehicles.filter(option =>
                   option.id === pair.vehicleId || !pairs.some(item => item.vehicleId === option.id))}
                   groupAvailability value={pair.vehicleId} onChange={value => updatePair(pair.key, "vehicleId", value)} />
+                {pair.vehicleId && <label className="block text-sm font-medium">Capacity profile
+                  <select className={field} value={pair.profileId} onChange={event => updatePair(pair.key, "profileId", event.target.value)}>
+                    <option value="">Standard</option>
+                    {availability.resources.vehicles.find(vehicle => vehicle.id === pair.vehicleId)?.profiles
+                      ?.filter(profile => profile.name !== "Standard" || profile.id === pair.profileId).map(profile =>
+                        <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+                  </select>
+                </label>}
                 <button type="button" className={secondary} onClick={() => {
                   setPairs(current => current.filter(item => item.key !== pair.key));
                 }}>Remove pair</button>
@@ -119,8 +136,9 @@ export function DispatchEditor({ job, initial, savedHref }: { job: DispatchJob; 
             </fieldset>
           ))}
           <button type="button" className={secondary} disabled={pairs.length >= 100} onClick={() => {
-            setPairs([...pairs, { key: "new-" + nextPair.current++, driverId: "", vehicleId: "" }]);
-          }}>Add driver and vehicle pair</button>
+            setPairs([...pairs, { key: "new-" + nextPair.current++, driverId: "", vehicleId: "", profileId: "" }]);
+          }}>Add vehicle</button>
+          {pairs.some(pair => pair.vehicleId && !pair.driverId) && <p className="text-sm text-amber-900">Driver not assigned. You can save these vehicles and arrange drivers later.</p>}
           <p className="text-sm">Draft capacity {capacities.seats} / {availability.passengers} passengers · {capacities.luggage} / {availability.suitcases} large suitcases · {capacities.small} / {availability.smallSuitcases} small suitcases</p>
           {conflict && <p role="alert" className="text-sm font-semibold text-red-700">Replace or remove unavailable resources before saving.</p>}
           {shortage && (

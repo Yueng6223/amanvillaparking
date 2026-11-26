@@ -30,9 +30,10 @@ async function bookingRoutes(form: FormData) {
 
 function shuttlePayload(leg: Booking["departure"]) {
   if (!leg) return null;
-  const { routeId, pickup, passengers, suitcases, smallSuitcases, flight, notes } = leg;
+  const { routeId, pickup, passengers, suitcases, smallSuitcases, flight, notes, transferPreference } = leg;
   // Keep the existing idempotency digest for zero-small-luggage submissions.
-  return { routeId, pickup, passengers, suitcases, flight, notes, ...(smallSuitcases ? { smallSuitcases } : {}) };
+  return { routeId, pickup, passengers, suitcases, flight, notes, ...(smallSuitcases ? { smallSuitcases } : {}),
+    ...(transferPreference ? { transferPreference } : {}) };
 }
 
 function isSpam(form: FormData) {
@@ -61,6 +62,7 @@ export async function reviewBooking(form: FormData) {
     if (error?.code === "PR001") return { ok: false, error: "pricing" } as const;
     if (error?.code === "PR005") return { ok: false, error: "routeFare" } as const;
     if (error?.code === "PR006") return { ok: false, error: "shuttleCapacity" } as const;
+    if (error?.code === "TR001") return { ok: false, error: "transfer" } as const;
     if (error || !data?.quote) return { ok: false, error: "unavailable" } as const;
     if (!data.available) return { ok: false, error: "capacity" } as const;
     return { ok: true, booking, quote: data.quote as BookingQuote, available: true } as const;
@@ -86,6 +88,7 @@ export async function submitBooking(form: FormData, reviewedQuote: BookingQuote)
     if (error?.code === "PR001") return { ok: false, error: "pricing" } as const;
     if (error?.code === "PR005") return { ok: false, error: "routeFare" } as const;
     if (error?.code === "PR006") return { ok: false, error: "shuttleCapacity" } as const;
+    if (error?.code === "TR001") return { ok: false, error: "transfer" } as const;
     if (error?.code === "PR002") return { ok: false, error: "quoteChanged" } as const;
     if (error) console.error("Guest booking submission failed", { code: error.code });
     if (data?.status === "limited" || data?.status === "conflict" || data?.status === "duplicate") {

@@ -82,6 +82,20 @@ test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, sha
       assert.fail("The independent session did not wait on the expected PostgreSQL lock: " + event);
     }
 
+    const promotion = (session, name, start, end) => session.query(
+      "select public.admin_save_scheduled_parking_rate(null,$1,'uncovered','7',$2,$3,true,false)",
+      [name, start, end],
+    );
+    await first.query("begin");
+    await promotion(first, "December offer", "2035-12-01", "2035-12-31");
+    const competingRate = promotion(second, "Conflicting offer", "2035-12-31", "2036-01-03").then(() => null, error => error);
+    await expectLockWait();
+    await first.query("commit");
+    const rejectedRate = await competingRate;
+    assert.equal(rejectedRate?.code, "PR007");
+    assert.match(rejectedRate.message, /December offer/);
+    await promotion(second, "January offer", "2036-01-01", "2036-01-10");
+
     const opening = await create("AAA123", "2035-01-02T01:00+08", "2035-01-03T00:00+08");
     const overlap = await create("BBB123", "2035-01-02T12:00+08", "2035-01-03T05:00+08");
     const boundary = await create("CCC123", "2035-01-03T00:00+08", "2035-01-04T00:00+08");
@@ -129,10 +143,25 @@ test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, sha
     async function shuttle(plate, requested = "2035-01-05T23:00+08") {
       const { rows: [{ id }] } = await first.query("select public.admin_save_booking(null,null,$1) as id", [{
         name: "Dispatch race guest", phone: "+60123456789", type: "covered", start: "2035-01-05T04:00+08", end: "2035-01-07T00:00+08",
-        vehicles: [{ plate, model: "Myvi" }], departure: { enabled: true, requested, origin: "AmanVilla Parking", destination: "KLIA T2", passengers: 4, suitcases: 2 },
+        vehicles: [{ plate, model: "Myvi" }], departure: { enabled: true, requested, origin: "AmanVilla Parking", destination: "KLIA T2", passengers: 4, suitcases: 2, transferPreference: "together" },
       }]);
-      return (await first.query("select id, updated_at::text as version from public.shuttle_jobs where booking_id = $1", [id])).rows[0];
+      return (await first.query(`select j.id, j.updated_at::text as version, b.id as booking_id, b.updated_at::text as booking_version
+        from public.shuttle_jobs j join public.bookings b on b.id=j.booking_id where b.id=$1`, [id])).rows[0];
     }
+    await first.query("select public.admin_set_parking_capacity('covered', '2035-01-05', 10)");
+    const reservationA = await shuttle("RESVA1", "2035-01-06T16:00+08");
+    const reservationB = await shuttle("RESVB2", "2035-01-06T16:00+08");
+    const reserve = (session, trip) => session.query("select public.admin_confirm_with_vehicle_quote($1,$2,null)",
+      [trip.booking_id, trip.booking_version]);
+    await first.query("begin");
+    await reserve(first, reservationA);
+    const competingVehicle = reserve(second, reservationB).then(() => null, error => error);
+    await expectLockWait();
+    await first.query("commit");
+    assert.equal((await competingVehicle)?.code, "PR006");
+    assert.deepEqual((await first.query("select status from public.bookings where id=$1", [reservationB.booking_id])).rows,
+      [{ status: "pending_confirmation" }]);
+
     const tripA = await shuttle("DSPA1");
     const tripB = await shuttle("DSPB2");
     const assign = (client, trip) => client.query(

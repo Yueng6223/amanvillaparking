@@ -49,7 +49,11 @@ function Summary({ data, from, to, parking }: {
   </section>;
 }
 
-function NeedsAttention({ data, from, to, today }: { data: OperationsDashboard; from: string; to: string; today: string }) {
+type VehicleAlert = { job_id: string; reference: string };
+
+function NeedsAttention({ data, from, to, today, vehicleAlerts }: {
+  data: OperationsDashboard; from: string; to: string; today: string; vehicleAlerts: VehicleAlert[];
+}) {
   const { kpis } = data;
   const rows = [
     { label: "Driver or vehicle conflicts", count: kpis.conflicts, critical: true, href: dispatchLink(from, to, { filter: "conflicts" }) },
@@ -62,10 +66,21 @@ function NeedsAttention({ data, from, to, today }: { data: OperationsDashboard; 
     ?? (data.week ?? []).flatMap(day => day.parking.map(row => ({ ...row, day: day.day })))
       .find(row => row.day >= today && row.day >= from && row.day <= to && row.configured && row.demand_percent >= highOccupancy);
   return <section aria-labelledby="ops-attention" className="space-y-2">
-    <h2 id="ops-attention" className="text-lg font-semibold">Needs Attention</h2>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 id="ops-attention" className="text-lg font-semibold">Needs Attention</h2>
+      <Link href="/admin/dispatch?filter=needs-staffing" prefetch={false} className="text-sm font-medium text-teal-800 underline">
+        Trips needing staffing across all dates
+      </Link>
+    </div>
     <Card>
-      {!rows.length && !warning ? <p className="p-4 text-sm text-slate-600">Nothing needs attention for this view.</p> :
+      {!rows.length && !warning && !vehicleAlerts.length ? <p className="p-4 text-sm text-slate-600">Nothing needs attention for this view.</p> :
         <ul className="divide-y divide-slate-200">
+          {vehicleAlerts.map(alert => <li key={alert.job_id}>
+            <Link href={dispatchLink(from, to, { job: alert.job_id })} prefetch={false}
+              className="flex items-center justify-between gap-2 px-4 py-2.5 text-sm font-medium text-teal-800 hover:bg-slate-50">
+              Confirmed booking needs vehicle capacity review <Badge tone="red">{alert.reference}</Badge>
+            </Link>
+          </li>)}
           {rows.map(row => <li key={row.label}>
             <Link href={row.href} prefetch={false} className="flex items-center justify-between gap-2 px-4 py-2.5 text-sm font-medium text-teal-800 hover:bg-slate-50">
               {row.label}<Badge tone={row.critical ? "red" : "amber"}>{row.count}</Badge>
@@ -105,11 +120,12 @@ async function OperationsPage({ searchParams }: { searchParams: Promise<Query> }
   const loadReport = (start: string, end: string, week: string, date: string) => client.rpc("admin_operations_dashboard", {
     p_from: start, p_to: end, p_week: week, p_day: date, p_driver_start: null, p_driver_end: null,
   });
-  const [primary, additional, parkingMonths] = rangeValid ? await Promise.all([
+  const [primary, additional, parkingMonths, vehicleAlerts] = rangeValid ? await Promise.all([
     loadReport(from, to, firstWeek, weekStart(day) === firstWeek ? day : dates[0]),
     Promise.all(weeks.slice(1).map(week => loadReport(week, addDays(week, 6), week, week))),
     Promise.all(months.map(month => client.rpc("admin_parking_overview", { p_month: month, p_day: month }))),
-  ]) : [null, [], []] as const;
+    client.rpc("admin_vehicle_commitment_alerts", { p_from: dates[0], p_to: dates.at(-1) ?? dates[0] }),
+  ]) : [null, [], [], null] as const;
   const report = primary?.error ? null : primary?.data as OperationsDashboard | null;
   const reports: Record<string, OperationsDashboard> = Object.fromEntries(
     [primary, ...additional].flatMap((response, index) => response?.data && !response.error
@@ -156,7 +172,9 @@ async function OperationsPage({ searchParams }: { searchParams: Promise<Query> }
           {page > 1 && <Link className={button} href={dashboardHref(view, from, to, page - 1)} prefetch={false}>Previous dates</Link>}
           {page < pages && <Link className={button} href={dashboardHref(view, from, to, page + 1)} prefetch={false}>Next dates</Link>}
         </nav>}
-        <NeedsAttention data={report} from={from} to={to} today={today} />
+        <NeedsAttention data={report} from={from} to={to} today={today}
+          vehicleAlerts={vehicleAlerts?.error ? [] : (vehicleAlerts?.data ?? []) as VehicleAlert[]} />
+        {vehicleAlerts?.error && <p role="status" className="text-sm text-amber-900">Shuttle vehicle capacity alerts could not be loaded.</p>}
         <section aria-labelledby="ops-planner" className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 id="ops-planner" className="text-lg font-semibold">Operations Planner</h2>

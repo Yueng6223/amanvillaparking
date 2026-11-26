@@ -63,6 +63,10 @@ const unconfiguredDispatchTrip = {
   ...dispatchTrip, id: "00000000-0000-4000-8000-000000000555",
   requested_pickup_at: dispatchTrip.dispatch_start, dispatch_start: null, dispatch_end: null,
 };
+const understaffedDispatchTrip = {
+  ...upcomingDispatchTrip, id: "00000000-0000-4000-8000-000000000556", pickup_location: "Partially staffed pickup fixture",
+  requested_pickup_at: "2045-06-01T01:00:00Z", fully_staffed: false,
+};
 
 const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
 const expires = Math.floor(Date.now() / 1000) + 3600;
@@ -91,7 +95,9 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const removedAdmins = [];
   const parkingRateChanges = [];
   const discountChanges = [];
-  const discount = { id: "44444444-4444-4444-8444-444444444444", min_days: 7, max_days: null, percentage: 10, active: true };
+  const discount = { id: "44444444-4444-4444-8444-444444444444", min_days: 7, max_days: null, percentage: 10, active: true,
+    validity_type: "all_time", start_date: null, end_date: null };
+  const scheduledRates = [];
   const newAdminId = "00000000-0000-4000-8000-000000000460";
   const otherAdminId = "00000000-0000-4000-8000-000000000461";
   let parkingRates = { covered: 12.5, uncovered: 8 };
@@ -102,6 +108,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const locationCreates = [];
   const resourceSaves = [];
   const boardRequests = [];
+  const staffingQueueRequests = [];
   const dispatchResourceRequests = [];
   const operationsRequests = [];
   const parkingRequests = [];
@@ -181,12 +188,22 @@ test("production routes enforce authorization and private caching", { timeout: 3
       response.end(JSON.stringify([parkingRates]));
     } else if (request.url.startsWith("/rest/v1/long_stay_discounts?") && role === "admin") {
       response.end(JSON.stringify([discount]));
+    } else if (request.url.startsWith("/rest/v1/scheduled_parking_rates?") && role === "admin") {
+      response.end(JSON.stringify(scheduledRates));
+    } else if (request.url === "/rest/v1/rpc/admin_save_scheduled_parking_rate" && role === "admin") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const rate = JSON.parse(Buffer.concat(chunks).toString());
+      scheduledRates.push({ id: discount.id, name: rate.p_name, parking_type: rate.p_type, daily_rate: Number(rate.p_rate),
+        start_date: rate.p_start, end_date: rate.p_end, is_active: rate.p_active });
+      response.end("null");
     } else if (request.url === "/rest/v1/rpc/admin_save_long_stay_discount" && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const changes = JSON.parse(Buffer.concat(chunks).toString());
       discountChanges.push(changes);
-      Object.assign(discount, { min_days: changes.p_min, max_days: changes.p_max, percentage: Number(changes.p_percentage), active: changes.p_active });
+      Object.assign(discount, { min_days: changes.p_min, max_days: changes.p_max, percentage: Number(changes.p_percentage), active: changes.p_active,
+        validity_type: changes.p_validity, start_date: changes.p_start, end_date: changes.p_end });
       response.end("null");
     } else if (request.url === "/rest/v1/rpc/admin_save_booking_rates" && role === "admin") {
       const chunks = [];
@@ -250,6 +267,13 @@ test("production routes enforce authorization and private caching", { timeout: 3
       for await (const chunk of request) chunks.push(chunk);
       boardRequests.push(JSON.parse(Buffer.concat(chunks).toString()));
       response.end(JSON.stringify({ total: 3, jobs: [upcomingDispatchTrip, dispatchTrip, delayedDispatchTrip] }));
+    } else if (request.url === "/rest/v1/rpc/admin_dispatch_staffing_queue" && role === "admin") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const query = JSON.parse(Buffer.concat(chunks).toString());
+      staffingQueueRequests.push(query);
+      const page = Math.min(query.p_page, 2);
+      response.end(JSON.stringify({ total: 41, page, jobs: page === 1 ? [dispatchTrip] : [understaffedDispatchTrip] }));
     } else if (request.url.startsWith("/rest/v1/shuttle_issues?") && role === "admin") {
       response.end(JSON.stringify([{ assignment_id: assignedPair.id, kind: "delay",
         description: "Driver reported congestion at pickup", created_at: "2033-01-03T15:00:00Z" }]));
@@ -285,6 +309,8 @@ test("production routes enforce authorization and private caching", { timeout: 3
         state: "partially_paid", records: [paymentRecord] }));
     } else if (request.url === "/rest/v1/rpc/admin_list_payments" && role === "admin") {
       response.end(JSON.stringify({ total: 1, records: [paymentRecord] }));
+    } else if (request.url === "/rest/v1/rpc/admin_vehicle_commitment_alerts" && role === "admin") {
+      response.end(JSON.stringify([{ job_id: dispatchTrip.id, reference: dispatchTrip.reference }]));
     } else if (request.url === "/rest/v1/rpc/admin_operations_dashboard" && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -414,11 +440,12 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(bookingHtmlPublic, /<input[^>]*name="secondaryPhone"/);
   assert.doesNotMatch(bookingHtmlPublic, /Availability is subject to staff confirmation/);
   const aggregate = await get("/api/book/availability?type=covered&month=2033-01");
-  const shuttleQuery = "/api/book/availability?shuttle=" + routeFixture.id + "&shuttlePassengers=6&shuttleLarge=5&shuttleSmall=";
+  const shuttleQuery = "/api/book/availability?shuttle=" + routeFixture.id + "&shuttlePickup=2033-01-03T09%3A30&shuttlePassengers=6&shuttleLarge=5&shuttleSmall=";
   const legPrice = await get(shuttleQuery + "3");
   assert.equal(legPrice.headers.get("cache-control"), "no-store");
   assert.equal((await legPrice.json()).charge, "60.00");
-  assert.deepEqual(shuttleQuotes[0], { p_route: routeFixture.id, p_demand: { passengers: 6, suitcases: 5, smallSuitcases: 3 } });
+  assert.deepEqual(shuttleQuotes[0], { p_route: routeFixture.id,
+    p_demand: { pickup: "2033-01-03T09:30:00+08:00", passengers: 6, suitcases: 5, smallSuitcases: 3 } });
   const insufficientFleet = await get(shuttleQuery + "8");
   assert.equal(insufficientFleet.status, 409);
   assert.equal((await insufficientFleet.json()).error, "shuttleCapacity");
@@ -469,9 +496,12 @@ test("production routes enforce authorization and private caching", { timeout: 3
     departurePickupDate: startDate, departurePickupTime: "09:30",
     departurePassengers: "6", departureSuitcases: "5", departureSmallSuitcases: "3", departureRequiredVehicles: "0", departureFare: "0.01",
   })) form.set(name, value);
+  assert.match(await (await bookingAction("reviewBooking")).text(), /"error":"transfer"/);
+  form.set("departureTransferPreference", "together");
   assert.match(await (await bookingAction("reviewBooking")).text(), /"available":true/);
   assert.equal(bookingQuotes.at(-1).p_departure_route, routeFixture.id);
   assert.equal(bookingQuotes.at(-1).p_departure_demand.smallSuitcases, 3);
+  assert.equal(bookingQuotes.at(-1).p_departure_demand.transferPreference, "together");
   assert.equal(Object.hasOwn(bookingQuotes.at(-1).p_departure_demand, "fare"), false);
   assert.equal(Object.hasOwn(bookingQuotes.at(-1).p_departure_demand, "requiredVehicles"), false);
 
@@ -698,7 +728,8 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(await (await get(pricingPage, "admin")).text(), /RM 15\.25<\/span><span[^>]*>per vehicle per day/);
   const [saveDiscountAction] = Object.entries(references.node).find(([, record]) => record.exportedName === "saveDiscount");
   const discountForm = new FormData();
-  for (const [key, value] of Object.entries({ min: "3", max: "6", percentage: "8.50", active: "off" })) discountForm.set(key, value);
+  for (const [key, value] of Object.entries({ min: "3", max: "6", percentage: "8.50", active: "off",
+    validity: "date_range", start: "2090-12-01", end: "2090-12-31" })) discountForm.set(key, value);
   const postDiscount = async role => fetch(origin + pricingPage, {
     method: "POST", redirect: "manual", body: await encodeReply([discount.id, discountForm]),
     headers: { Origin: origin, "Next-Action": saveDiscountAction, Accept: "text/x-component", cookie: sessionCookie(role) },
@@ -706,8 +737,31 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(await (await postDiscount("driver")).text(), /Administrator access is required/);
   assert.deepEqual(discountChanges, []);
   assert.match(await (await postDiscount("admin")).text(), /Discount saved/);
-  assert.deepEqual(discountChanges, [{ p_id: discount.id, p_min: 3, p_max: 6, p_percentage: "8.50", p_active: false, p_delete: false }]);
+  assert.deepEqual(discountChanges, [{ p_id: discount.id, p_min: 3, p_max: 6, p_percentage: "8.50", p_active: false, p_delete: false,
+    p_validity: "date_range", p_start: "2090-12-01", p_end: "2090-12-31", p_command: "save" }]);
   assert.match(await (await get(pricingPage, "admin")).text(), /aria-label="Enable 3–6 days discount"/);
+  const [saveScheduleAction] = Object.entries(references.node).find(([, record]) => record.exportedName === "saveScheduledRate");
+  const schedule = new FormData();
+  for (const [key, value] of Object.entries({ name: "December Special", type: "uncovered", rate: "7.00",
+    start: "2090-12-01", end: "2090-12-31", active: "on" })) schedule.set(key, value);
+  const postSchedule = async role => fetch(origin + pricingPage, {
+    method: "POST", redirect: "manual", body: await encodeReply([null, schedule]),
+    headers: { Origin: origin, "Next-Action": saveScheduleAction, Accept: "text/x-component", cookie: sessionCookie(role) },
+  });
+  assert.match(await (await postSchedule("driver")).text(), /Administrator access is required/);
+  assert.equal(scheduledRates.length, 0);
+  assert.match(await (await postSchedule("admin")).text(), /Scheduled rate saved/);
+  const statusRate = { parking_type: "covered", daily_rate: 7, start_date: "2000-01-01", end_date: "2099-12-31", is_active: true };
+  scheduledRates.push(
+    { ...statusRate, id: "active", name: "Active fixture" },
+    { ...statusRate, id: "expired", name: "Expired fixture", end_date: "2000-12-31" },
+    { ...statusRate, id: "disabled", name: "Disabled fixture", is_active: false },
+  );
+  const scheduleHtml = await (await get(pricingPage, "admin")).text();
+  for (const [name, status] of [["December Special", "Scheduled"], ["Active fixture", "Active"],
+    ["Expired fixture", "Expired"], ["Disabled fixture", "Disabled"]]) {
+    assert.match(scheduleHtml, new RegExp(name + "(?:(?!</tr>).)*>" + status + "</span>"));
+  }
   const [adminBookingAction] = Object.entries(references.node).find(([, record]) => record.exportedName === "saveBooking");
   const adminBookingForm = new FormData();
   for (const [key, value] of Object.entries({
@@ -894,8 +948,24 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const defaultDispatch = await (await get("/admin/dispatch", "admin")).text();
   assert.match(defaultDispatch, /<a[^>]*aria-current="page"[^>]*>Today<\/a>/);
   assert.match(defaultDispatch, /Tomorrow/);
+  assert.match(defaultDispatch, /filter=needs-staffing[^"]*"[^>]*>Needs staffing<\/a>/);
   assert.doesNotMatch(defaultDispatch, /Previous day|Next day|Apply filter|Advanced date range/);
   assert.equal(boardRequests.at(-1).p_from, boardRequests.at(-1).p_to);
+  const boardCount = boardRequests.length;
+  const queuePath = "/admin/dispatch?view=range&from=2033-01-03&to=2033-01-02&filter=needs-staffing";
+  const allDates = await (await get(queuePath, "admin")).text();
+  assert.match(allDates, /All dates/);
+  assert.match(allDates, /aria-current="page"[^>]*>Needs staffing<\/a>/);
+  assert.match(allDates, /Trips needing staffing \(41\)/);
+  assert.match(allDates, /Unassigned/);
+  assert.match(allDates, /filter=needs-staffing[^"]*page=2[^"]*"[^>]*>Next page/);
+  assert.doesNotMatch(allDates, /Upcoming pickup fixture|Choose an end date/);
+  const nextQueue = await (await get(queuePath + "&page=2", "admin")).text();
+  assert.match(nextQueue, /Partially staffed pickup fixture/);
+  assert.match(nextQueue, /Understaffed/);
+  assert.doesNotMatch(nextQueue, /Upcoming pickup fixture/);
+  assert.equal(boardRequests.length, boardCount);
+  assert.deepEqual(staffingQueueRequests, [{ p_page: 1 }, { p_page: 2 }]);
   const dispatch = await get(dispatchPath, "admin");
   assert.match(dispatch.headers.get("cache-control"), /private.*no-store/);
   const dispatchHtml = await dispatch.text();

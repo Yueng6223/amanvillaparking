@@ -12,6 +12,9 @@ export const progressNext: Record<DriverProgress, "on_the_way" | "completed" | n
 };
 
 export type DriverJob = {
+  transfer_preference?: import("@/lib/booking/transfers").TransferPreference | null;
+  direction?: import("@/lib/booking/transfers").ShuttleDirection | null;
+  quoted_vehicle_count?: number | null;
   id: string;
   assignment_id: string;
   state: TripState;

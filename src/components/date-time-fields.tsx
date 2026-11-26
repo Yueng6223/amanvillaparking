@@ -28,19 +28,24 @@ export function TimeSelect({ name, className, defaultValue = "", required, allow
 }
 
 export function DateTimeFields({ name, label, className, defaultValue = "", required, dateLabel = "Date",
-  timeLabel = "Time", timePlaceholder }: {
+  timeLabel = "Time", timePlaceholder, value, onChange }: {
   name: string; label: string; className: string; defaultValue?: string; required?: boolean;
   dateLabel?: string; timeLabel?: string; timePlaceholder?: string;
+  value?: string; onChange?: (value: string) => void;
 }) {
-  const [date, time] = defaultValue.split("T");
+  const [date, time] = (value ?? defaultValue).split("T");
   return (
     <fieldset className="min-w-0">
       <legend className="text-sm font-medium">{label}</legend>
       <div className="grid grid-cols-2 gap-2">
         <input name={name + "Date"} type="date" className={className + " min-w-0"}
-          aria-label={label + " (" + dateLabel + ")"} defaultValue={date} required={required} />
+          aria-label={label + " (" + dateLabel + ")"} defaultValue={value === undefined ? date : undefined}
+          value={value === undefined ? undefined : date ?? ""} onChange={onChange ? event => onChange(event.target.value + "T" + (time ?? "")) : undefined}
+          required={required} />
         <TimeSelect name={name + "Time"} label={label + " (" + timeLabel + ")"} className={className}
-          defaultValue={time} required={required} placeholder={timePlaceholder} />
+          defaultValue={time} value={value === undefined ? undefined : time ?? ""}
+          onChange={onChange ? chosen => onChange((date ?? "") + "T" + chosen) : undefined}
+          required={required} placeholder={timePlaceholder} />
       </div>
     </fieldset>
   );

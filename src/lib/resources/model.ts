@@ -31,6 +31,8 @@ export type Vehicle = {
   is_active: boolean;
 };
 
+export type VehicleCapacityProfile = Pick<Vehicle, "id" | "name" | "passenger_capacity" | "large_suitcase_capacity" | "small_suitcase_capacity" | "is_active">;
+
 export type ResourceOption = {
   id: string;
   name: string;
@@ -39,6 +41,7 @@ export type ResourceOption = {
   passenger_capacity?: number;
   large_suitcase_capacity?: number;
   small_suitcase_capacity?: number;
+  profiles?: VehicleCapacityProfile[];
 };
 
 export type DispatchResources = { drivers: ResourceOption[]; vehicles: ResourceOption[] };

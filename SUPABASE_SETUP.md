@@ -36,6 +36,11 @@ Run the SQL files in filename order:
 22. `supabase/migrations/202611250022_admin_invitations.sql`
 23. `supabase/migrations/202611250023_admin_access_removal.sql`
 24. `supabase/migrations/202611250024_shuttle_vehicle_pricing.sql`
+25. `supabase/migrations/202611250025_dispatch_staffing_queue.sql`
+26. `supabase/migrations/202611260026_vehicle_booking_availability.sql`
+27. `supabase/migrations/202611260027_shuttle_transfer_preferences.sql`
+28. `supabase/migrations/202611260028_transfer_preferences_all_routes.sql`
+29. `supabase/migrations/202611260029_scheduled_parking_pricing.sql`
 
 You can run each file in the Supabase SQL Editor. Confirm there are no red errors. Do not mark it complete until every statement reports success.
 
@@ -51,6 +56,19 @@ npx supabase db push
 ```
 
 Never add `SUPABASE_SERVICE_ROLE_KEY` to browser code or `NEXT_PUBLIC_*` variables.
+
+## Scheduled parking pricing and long-stay discount rollout
+
+Migration 029 adds scheduled rates and date ranges to existing discount tiers. Current standard rates, booking records, and price snapshots carry forward. Existing discounts become **All time**. A booking still has one parking type for all its vehicles.
+
+1. Open the **staging** Supabase project and verify its project reference before running SQL. Start from a staging schema through migration 028. If staging is behind, verify which migrations are pending and apply those in filename order first.
+2. Open `supabase/schema-audit/verify-scheduled-parking-pricing.sql`. Run its first query by itself. It must return zero rows. If duplicate enabled tiers are listed, use the existing Pricing page to decide which tier stays enabled for each threshold and disable the others to preserve their records. Run the last query separately to record the baseline snapshot counts and totals.
+3. In the staging SQL Editor, paste `begin;`, the entire contents of `supabase/migrations/202611260029_scheduled_parking_pricing.sql`, and then `commit;` in one query. Run it and check for errors. If your staging migration history is managed by the CLI, use the linked staging project's `npx supabase db push --dry-run` instead, verify the pending versions, then run `npx supabase db push`. Use one method.
+4. Run the verification file in the staging SQL Editor. Check that the scheduled-rate table and RLS policies exist, existing discounts show `all_time`, the overlapping-promotion query is empty, and the legacy snapshot counts and totals match the baseline. SQL Editor execution does not record migration history. Reconcile the verified version through the project's established process before a later CLI push.
+5. Run the matching application against staging. In **Pricing & Discounts → Scheduled parking rates → Add scheduled rate**, enter **December Special**, **Uncovered**, **RM 7.00**, **1 December 2026** through **31 December 2026**, and enable it. For the worked examples, set the staging standard rates to RM 10 covered and RM 8 uncovered. Check that December uses the scheduled rate, a December–January stay splits rates, and covered rates stay independent. Add a 10-day date-limited discount to verify that only in-range billable periods receive it. Change a promotion after submitting a request and verify that confirming it requires agreement to the revised quote. Open an already confirmed booking and verify its snapshot still shows the agreed price.
+6. After approval for production, back up the live Supabase database and repeat the project-reference check, migration-history check, and read-only preflight on the live project. Apply only pending verified migrations, including 029, then run the read-only checks before deploying the matching app to Render. Smoke-test pricing and a saved booking. Create production promotions from the Pricing page when ready.
+
+The pricing function uses the Malaysia-local start date of each rounded-up 24-hour period. It selects the scheduled rate before applying the highest eligible minimum-day discount. A date-limited tier wins against an all-time tier with the same minimum. Existing maximum-day limits still apply. Discounts are rounded half-up to the nearest sen on each consecutive run of identical rate and discount rules, including vehicle quantity. This preserves the existing subtotal-based rounding for stays with a single rate and discount. Quote revisions store those groups, their rules and dates, and the original quote timestamp in the existing snapshot record.
 
 ## 4. Development seed users
 
@@ -283,6 +301,27 @@ Migration 024 uses each directional route’s existing MYR fare per vehicle per 
 Test a booking that needs multiple vehicles in one direction and one vehicle in the other. Check that changing assignments leaves the saved quote intact. Verify the revised quote with the customer before approving a change to passenger or luggage counts. Each leg’s demand, vehicle counts, fare, and charge are saved in the quote snapshot. Both legs share its timestamp.
 
 Apply 024 to the live project only after approval, verification of the existing migration history, and a backup. Coordinate application deployment with the migration because it replaces the quote and vehicle-saving RPC signatures.
+
+### Staging verification for vehicle-only shuttle booking
+
+1. Apply pending migrations through 026 to staging in order, then run the matching app. Migration 026 copies each vehicle’s current capacities into its Standard profile. In **Shuttle Management → Vehicles**, verify that C, H, A and N match the fleet records before editing them. Use the confirmed Standard capacities and add an **Extended seating** profile of 6 passengers, 2 large suitcases and 1 small suitcase on A and N.
+2. With a MYR 30 KLIA fare, request 6 passengers, 2 large suitcases and 1 small suitcase. Verify MYR 30 with A or N available, MYR 60 with C and H available, and an unavailable result with only C. Repeat with drivers off shift or on leave. Confirm a booking without assigning drivers.
+3. Submit two requests for the same interval when only one vehicle can cover the trip. Confirm one and verify the other stays pending. Cancel the confirmed request and try the second again. Check that overlapping departure and return trips require separate vehicles and that travel time and buffers are considered.
+4. Put A and N into maintenance after a MYR 30 quote is submitted. Verify that confirmation requires approval of the revised MYR 60 quote. For an already confirmed booking, change driver availability and verify the agreed price and confirmation status.
+5. In Dispatch, assign a vehicle and its profile with the driver blank. The trip should remain in **Needs staffing**. Assign an available driver, then verify that Dispatch blocks overlapping driver assignments.
+
+Repositioning uses configured directional route times and buffers. Legacy locations without a configured transfer retain interval-only enforcement. The planner checks flexible fleet capacity at confirmation and records physical assignments in Dispatch.
+
+### Airport transfer preferences
+
+Apply pending migrations through 028 in the staging project and use the matching application build. Run `supabase/schema-audit/verify-transfer-preferences.sql` in the staging SQL Editor. Migration 028 makes transfer arrangements available on every shuttle route and removes the route-level setting. Existing saved arrangements are preserved.
+
+1. On **New booking**, check that KLIA and ERL shuttles offer both arrangements in each direction. Parking-only requests omit the choices.
+2. Try one then three parked vehicles. Select a recommended arrangement and verify the proposed shuttle passenger count. Edit passengers and luggage, switch choices, and confirm your edits return when you switch back.
+3. With RM 30 configured per shuttle vehicle, compare a 6-passenger, 4-large, 2-small load with the one-passenger alternative. Check that savings appear only for a cheaper feasible alternative. Block vehicles and try again with two overlapping shuttle legs. The original request must stay blocked until a feasible arrangement is explicitly chosen.
+4. Submit a request, inspect its arrangement in Bookings and Dispatch, then confirm it. Open the trip as its assigned driver. Amend a confirmed booking with a different load and verify the revised quote requires approval and the original quote remains in history. Open a historical booking and check that its arrangement shows **Not specified**.
+
+For production, wait for approval, verify which migrations are already recorded, and back up the database. Apply only the pending migrations in order, then deploy the matching Git revision to Render. Run the same read-only checks before taking bookings with the new form.
 
 ### Staging upgrade for 24-hour pricing and secondary contact numbers
 

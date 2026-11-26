@@ -1,5 +1,6 @@
 import { readDateTime } from "@/lib/booking/validation";
 import { bookingPhones } from "@/lib/booking/phone.mjs";
+import { readTransferPreference } from "@/lib/booking/transfer-policy.mjs";
 import { copy } from "@/lib/booking/copy";
 import { operationLabels, parkingLabels, paymentLabels, sortLabels, staffingLabels, statusLabels, type Direction } from "./model";
 
@@ -64,16 +65,18 @@ function readJob(form: FormData, direction: Direction) {
   const suitcases = Number(suitcasesInput);
   const flight = get("flight");
   const notes = get("notes");
+  const rawPreference = get("transferPreference");
+  const preference = readTransferPreference(rawPreference, direction);
   if ((requestedRaw && !requested) || (!version && !requested)
     || !origin || origin.length > 120 || !destination || destination.length > 120
     || !/^\d{1,3}$/.test(passengerInput) || passengers < 1 || passengers > 100
     || !/^\d{1,3}$/.test(suitcasesInput) || suitcases > 100
     || !/^\d{1,3}$/.test(smallInput) || Number(smallInput) > 100
-    || flight.length > 20 || notes.length > 1000) {
+    || (rawPreference && !preference) || flight.length > 20 || notes.length > 1000) {
     return null;
   }
   return { enabled: true, version, requested, origin, destination, passengers, suitcases, smallSuitcases: Number(smallInput),
-    flight: flight || null, notes: notes || null } as const;
+    flight: flight || null, notes: notes || null, ...(preference ? { transferPreference: preference } : {}) } as const;
 }
 
 export function bookingInput(form: FormData, legacyPhone?: string | null) {

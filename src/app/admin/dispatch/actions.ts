@@ -25,16 +25,21 @@ export async function saveDispatch(id: string, version: string, form: FormData):
   if (!isUuid(id) || !version) return { error: "Invalid shuttle job." };
   const drivers = form.getAll("driverId");
   const vehicles = form.getAll("vehicleId");
+  const profiles = form.getAll("profileId");
+  const assignedDrivers = drivers.filter(Boolean);
   if (drivers.length !== vehicles.length || drivers.length > 100
-    || [...drivers, ...vehicles].some(value => typeof value !== "string" || !isUuid(value))
-    || new Set(drivers).size !== drivers.length || new Set(vehicles).size !== vehicles.length) {
-    return { error: "Each pair needs a different driver and vehicle. Remove any incomplete or duplicate pair." };
+    || (profiles.length !== 0 && profiles.length !== vehicles.length)
+    || [...assignedDrivers, ...vehicles, ...profiles.filter(Boolean)].some(value => typeof value !== "string" || !isUuid(value))
+    || new Set(assignedDrivers).size !== assignedDrivers.length || new Set(vehicles).size !== vehicles.length) {
+    return { error: "Each row needs a different vehicle. Each assigned driver may appear once." };
   }
   const reason = formText(form, "reason");
   if (reason.length > 500) return { error: "Enter an override reason of no more than 500 characters." };
   const { error } = await client.rpc("admin_save_dispatch", {
     p_job: id, p_version: version,
-    p_pairs: drivers.map((driver_id, index) => ({ driver_id, vehicle_id: vehicles[index] })),
+    p_pairs: vehicles.map((vehicle_id, index) => ({
+      driver_id: drivers[index] || null, vehicle_id, ...(profiles[index] ? { profile_id: profiles[index] } : {}),
+    })),
     p_override: formText(form, "override") === "on" ? reason : null,
   });
   if (error) {
@@ -47,6 +52,7 @@ export async function saveDispatch(id: string, version: string, form: FormData):
     }
     if (error.code === "23P01") return { error: "A driver or vehicle was assigned to an overlapping trip. Check availability again." };
     if (error.code === "DS005") return { error: "The pairs do not meet passenger or luggage capacity. Review the warning and enter an override reason to continue." };
+    if (error.code === "PR006") return { error: "This vehicle selection leaves a shuttle commitment without sufficient vehicles." };
     if (error.code === "DS003") return { error: "This job changed while you were editing. Reload it before saving." };
     if (error.code === "DS001" || error.code === "DS002") return { error: "This job or its assignment details are no longer valid. Reload the board." };
     console.error("Dispatch save failed", { code: error.code });

@@ -5,7 +5,7 @@ import { Badge, Card, Table } from "@/components/ui";
 import { displayDate, localInputDate } from "@/lib/admin-bookings/model";
 import {
   daysOfWeek, resourceIssues, type Block, type Driver, type ResourceKind, type ResourceOption,
-  type ScheduledAssignment, type Shift, type Vehicle,
+  type ScheduledAssignment, type Shift, type Vehicle, type VehicleCapacityProfile,
 } from "@/lib/resources/model";
 import { ResourceForm } from "./resource-form";
 
@@ -44,6 +44,37 @@ export function VehicleEditor({ vehicle }: { vehicle?: Vehicle }) {
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="active" defaultChecked={vehicle?.is_active ?? true} /> Active vehicle</label>
     </ResourceForm>
   );
+}
+
+function CapacityProfileForm({ vehicleId, profile }: { vehicleId: string; profile?: VehicleCapacityProfile }) {
+  return <ResourceForm kind="vehicle" id={vehicleId} operation="profile" label={profile ? "Save profile" : "Add profile"} reset={!profile}>
+    <input type="hidden" name="entry" value={profile?.id ?? ""} />
+    <div className={grid}>
+      <Field label="Profile name"><input className={input} name="name" maxLength={80} defaultValue={profile?.name} required /></Field>
+      <Field label="Passengers (excluding driver)"><input className={input} name="passengers" type="number" min={1} max={32767} defaultValue={profile?.passenger_capacity} required /></Field>
+      <Field label="Large suitcases"><input className={input} name="suitcases" type="number" min={0} max={32767} defaultValue={profile?.large_suitcase_capacity ?? 0} required /></Field>
+      <Field label="Small suitcases"><input className={input} name="smallSuitcases" type="number" min={0} max={32767} defaultValue={profile?.small_suitcase_capacity ?? 0} required /></Field>
+    </div>
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="active" defaultChecked={profile?.is_active ?? true} /> Active profile</label>
+  </ResourceForm>;
+}
+
+export function CapacityProfiles({ vehicleId, profiles }: { vehicleId: string; profiles: VehicleCapacityProfile[] | null }) {
+  return <Card className="space-y-3 p-4 sm:p-5">
+    <h2 className="font-semibold">Capacity profiles</h2>
+    <p className="text-sm text-slate-600">Standard uses the capacities in Vehicle details. Choose one profile for each vehicle on a trip.</p>
+    {profiles ? <>
+      {profiles.filter(profile => profile.name !== "Standard").map(profile => <details key={profile.id} className="rounded-lg border p-3">
+        <summary className="cursor-pointer text-sm font-medium">{profile.name} · {profile.is_active ? "Active" : "Inactive"}
+          {" · "}{profile.passenger_capacity} seats, {profile.large_suitcase_capacity} large, {profile.small_suitcase_capacity} small</summary>
+        <div className="mt-3"><CapacityProfileForm vehicleId={vehicleId} profile={profile} /></div>
+      </details>)}
+      <details className="rounded-lg border p-3">
+        <summary className="cursor-pointer text-sm font-medium">Add capacity profile</summary>
+        <div className="mt-3"><CapacityProfileForm vehicleId={vehicleId} /></div>
+      </details>
+    </> : <p role="alert" className="text-sm text-red-700">Capacity profiles could not be loaded.</p>}
+  </Card>;
 }
 
 function shiftTime(value?: string) {

@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { TimeSelect } from "@/components/date-time-fields";
 import { parsePreview, setShuttleQuery, validShuttleSelection, type BookingQuote, type ParkingType, type ShuttleQuote, type ShuttleSelection } from "@/lib/booking/pricing";
-import { formatMyr } from "@/lib/payments/money";
+import { loadPricePreview, type PricePreviewResult } from "@/lib/booking/price-preview";
+import { formatMyr, sumMyr } from "@/lib/payments/money";
+import { transferCopy } from "@/lib/booking/transfers";
 import { bookingDayTone, malaysiaDate, monthGridOffset, shiftMonth, type CalendarDay } from "@/lib/parking/calendar";
 import { copy } from "@/lib/booking/copy";
 import { previewParkingDays, type Language } from "@/lib/booking/validation";
@@ -218,42 +220,47 @@ export function useShuttlePreview(selection: ShuttleSelection | null, enabled: b
   return usePricePreview<ShuttleQuote>(query.toString());
 }
 
+export function useShuttlePairPreview(departure: ShuttleSelection | null, returning: ShuttleSelection | null, enabled: boolean) {
+  const query = new URLSearchParams();
+  if (enabled && departure && returning && validShuttleSelection(departure) && validShuttleSelection(returning)) {
+    setShuttleQuery(query, "shuttle", departure);
+    setShuttleQuery(query, "shuttleReturn", returning);
+  }
+  return usePricePreview<{ departure: ShuttleQuote; returning: ShuttleQuote }>(query.toString());
+}
+
 function usePricePreview<T>(key: string) {
-  const [result, setResult] = useState<{ key: string; data?: T; error?: "pricing" | "routeFare" | "shuttleCapacity" | "unavailable" }>();
+  const [request, setRequest] = useState({ key });
+  if (request.key !== key) setRequest({ key });
+  const [result, setResult] = useState<PricePreviewResult<T> & { request: typeof request }>();
   useEffect(() => {
-    if (!key) return;
+    if (!request.key) return;
     const controller = new AbortController();
-    const timeout = setTimeout(async () => {
-      try {
-        const response = await fetch("/api/book/availability?" + key, { signal: controller.signal });
-        const data = await response.json();
-        if (controller.signal.aborted) return;
-        if (response.ok) setResult({ key, data });
-        else setResult({ key, error: data.error === "pricing" || data.error === "routeFare" || data.error === "shuttleCapacity" ? data.error : "unavailable" });
-      } catch {
-        if (!controller.signal.aborted) setResult({ key, error: "unavailable" });
-      }
+    const timeout = setTimeout(() => {
+      void loadPricePreview<T>(request.key, controller.signal, result => setResult({ request, ...result }));
     }, 250);
     return () => { clearTimeout(timeout); controller.abort(); };
-  }, [key]);
-  return { data: key && result?.key === key ? result.data : undefined,
-    error: key && result?.key === key ? result.error : undefined, loading: !!key && result?.key !== key, requested: !!key };
+  }, [request]);
+  const current = result?.request === request ? result : undefined;
+  return { data: current?.data, error: current?.error, loading: !!key && !current, requested: !!key };
 }
 
 export function ShuttlePrice({ leg, label, language = "en" }: { leg: ShuttleQuote; label: string; language?: Language }) {
   const t = copy[language];
+  const load = transferCopy[language];
   return <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
     <div>
       <p className="font-medium">{label}</p>
-      <p className="text-slate-600">{t.passengers} {leg.passengers} · {t.suitcases} {leg.largeSuitcases} · {t.smallSuitcases} {leg.smallSuitcases}</p>
+      <p className="text-slate-600">{load.passengers} {leg.passengers} · {load.suitcases} {leg.largeSuitcases} · {load.smallSuitcases} {leg.smallSuitcases}</p>
       <p>{leg.requiredVehicles} {language === "ms" ? "kenderaan" : leg.requiredVehicles === 1 ? "vehicle" : "vehicles"} × {formatMyr(leg.farePerVehicle)} {t.vehicleFareUnit}</p>
     </div>
     <p className="font-semibold">{formatMyr(leg.charge)}</p>
   </div>;
 }
 
-export function PriceBreakdown({ quote, language = "en", shuttleLabels }: {
+export function PriceBreakdown({ quote, language = "en", shuttleLabels, detailedShuttles = true }: {
   quote: BookingQuote; language?: Language; shuttleLabels?: { departure: string; returning: string };
+  detailedShuttles?: boolean;
 }) {
   const t = copy[language];
   const ms = language === "ms";
@@ -261,24 +268,63 @@ export function PriceBreakdown({ quote, language = "en", shuttleLabels }: {
     const [whole, fraction = ""] = amount.split(".");
     return "RM " + new Intl.NumberFormat(ms ? "ms-MY" : "en-MY").format(BigInt(whole)) + "." + fraction.padEnd(2, "0");
   };
+  const seasonal = quote.parkingGroups?.some(group => group.promotionId);
+  const date = new Intl.DateTimeFormat(ms ? "ms-MY" : "en-MY", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  const dateRange = (first: string, last: string) =>
+    date.formatRange(new Date(first + "T00:00:00Z"), new Date(last + "T00:00:00Z"));
+  const savings = quote.parkingSavings ?? "0";
+  const savedMoney = !savings.startsWith("-") && /[1-9]/.test(savings);
   return <section aria-label={ms ? "Ringkasan harga" : "Price breakdown"} className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
     <h3 className="font-semibold">{ms ? "Ringkasan harga" : "Price breakdown"}</h3>
     {quote.billingMethod === "rounded_24_hour" && <p className="text-slate-700">{t.parkingBilling}</p>}
     <dl className="space-y-2">
-      <div className="flex justify-between gap-3"><dt>{t[quote.type]} · {quote.spaces} {ms ? "kenderaan" : "vehicle(s)"} · {quote.days} {ms ? "hari dicaj" : "billable day(s)"}
-        <span className="block text-slate-600">{money(quote.daily)} / {ms ? "kenderaan / hari" : "vehicle / day"}</span></dt><dd>{money(quote.parking)}</dd></div>
-      {quote.discountId && <div className="flex justify-between gap-3"><dt>{ms ? "Diskaun parkir jangka panjang" : "Long-stay discount"}
+      {quote.parkingGroups && quote.standardParking !== undefined && quote.parkingCharge !== undefined ? <>
+        <div className="flex justify-between gap-3"><dt>{t[quote.type]} · {quote.spaces} {ms ? "kenderaan" : "vehicle(s)"} · {quote.days} {ms ? "hari dicaj" : "billable day(s)"}
+          <span className="block text-slate-600">{ms ? "Kadar biasa" : "Standard rate"} · {money(quote.daily)} / {ms ? "kenderaan / 24 jam" : "vehicle / 24 hours"}</span>
+        </dt><dd className="shrink-0">{money(quote.standardParking)}</dd></div>
+        {seasonal && quote.parkingGroups.map(group => <div key={group.startsAt} className="flex justify-between gap-3 border-l-2 border-teal-200 pl-2">
+          <dt>{group.promotion ?? (ms ? "Kadar biasa" : "Standard rate")}
+            <span className="block text-slate-600">{dateRange(group.firstDate, group.lastDate)} · {group.days} {ms ? "hari" : "day(s)"} × {money(group.rate)}
+              {quote.spaces > 1 && " × " + quote.spaces}</span>
+            {group.promotionStart && group.promotionEnd && <span className="block text-xs text-slate-600">
+              {ms ? "Tempoh promosi" : "Promotion dates"} · {dateRange(group.promotionStart, group.promotionEnd)}
+            </span>}
+          </dt><dd className="shrink-0">{money(group.subtotal)}</dd>
+        </div>)}
+        {seasonal && quote.scheduledAdjustment && /[1-9]/.test(quote.scheduledAdjustment) && <div className="flex justify-between gap-3">
+          <dt>{ms ? "Pelarasan kadar parkir" : "Scheduled rate adjustment"}</dt>
+          <dd>{quote.scheduledAdjustment.startsWith("-") ? "−" : "+"}{money(quote.scheduledAdjustment.replace(/^-/, ""))}</dd>
+        </div>}
+        {seasonal && <div className="flex justify-between gap-3"><dt>{ms ? "Subjumlah parkir" : "Parking subtotal"}</dt><dd>{money(quote.parking)}</dd></div>}
+        {quote.parkingGroups.filter(group => group.discountId && /[1-9]/.test(group.discount)).map(group =>
+          <div key={group.startsAt} className="flex justify-between gap-3">
+            <dt>{ms ? "Diskaun parkir jangka panjang" : "Long-stay discount"} · {Number(group.percentage)}%
+              <span className="block text-slate-600">{dateRange(group.firstDate, group.lastDate)} · {group.minDays}{group.maxDays ? "–" + group.maxDays : "+"} {ms ? "hari" : "days"}
+                {group.discountStart && group.discountEnd && " · " + (ms ? "Sah " : "Valid ") + dateRange(group.discountStart, group.discountEnd)}</span>
+            </dt><dd className="shrink-0">−{money(group.discount)}</dd>
+          </div>)}
+        <div className="flex justify-between gap-3 font-medium"><dt>{ms ? "Caj parkir" : "Parking charge"}</dt><dd>{money(quote.parkingCharge)}</dd></div>
+      </> : <>
+        <div className="flex justify-between gap-3"><dt>{t[quote.type]} · {quote.spaces} {ms ? "kenderaan" : "vehicle(s)"} · {quote.days} {ms ? "hari dicaj" : "billable day(s)"}
+          <span className="block text-slate-600">{money(quote.daily)} / {ms ? "kenderaan / hari" : "vehicle / day"}</span></dt><dd>{money(quote.parking)}</dd></div>
+        {quote.discountId && <div className="flex justify-between gap-3"><dt>{ms ? "Diskaun parkir jangka panjang" : "Long-stay discount"}
         {" · "}{quote.minDays}{quote.maxDays ? "–" + quote.maxDays : "+"} {ms ? "hari" : "days"} ({Number(quote.percentage)}%)</dt><dd>−{money(quote.discount)}</dd></div>}
+      </>}
       {([
         [shuttleLabels?.departure ?? t.departure, quote.departure, quote.departureShuttle],
         [shuttleLabels?.returning ?? t.return, quote.returning, quote.returnShuttle],
-      ] as const).map(([label, charge, leg]) => charge != null && <div key={label}>
-        <dt className={leg ? "sr-only" : undefined}>{label}</dt>
-        <dd>{leg ? <ShuttlePrice leg={leg} label={label} language={language} />
-          : <span className="flex justify-between gap-3"><span className="text-slate-600">{t.legacyShuttleFare}</span>{money(charge)}</span>}</dd>
+      ] as const).map(([label, charge, leg]) => charge != null && <div key={label} className={leg && detailedShuttles ? "" : "flex justify-between gap-3"}>
+        <dt className={leg && detailedShuttles ? "sr-only" : undefined}>{label}
+          {!leg && <span className="block text-slate-600">{t.legacyShuttleFare}</span>}</dt>
+        <dd>{leg && detailedShuttles ? <ShuttlePrice leg={leg} label={label} language={language} /> : money(charge)}</dd>
       </div>)}
+      {quote.departure != null && quote.returning != null && <div className="flex justify-between gap-3">
+        <dt>{ms ? "Jumlah caj ulang-alik" : "Total shuttle charges"}</dt>
+        <dd>{money(sumMyr([quote.departure, quote.returning]))}</dd>
+      </div>}
       <div className="flex justify-between gap-3 border-t border-slate-200 pt-2 font-semibold"><dt>{ms ? "Jumlah perlu dibayar" : "Total payable"}</dt><dd>{money(quote.total)}</dd></div>
     </dl>
+    {savedMoney && <p className="font-medium text-teal-800">{ms ? "Anda jimat " + money(savings) + " untuk parkir." : "You saved " + money(savings) + " on parking."}</p>}
     {(quote.departureShuttle || quote.returnShuttle) && <p className="text-slate-700">{t.shuttlePricing}</p>}
   </section>;
 }

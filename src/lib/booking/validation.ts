@@ -1,11 +1,13 @@
 import type { ShuttleRoute } from "./routes";
 import { bookingPhones } from "./phone.mjs";
+import { readTransferPreference } from "./transfer-policy.mjs";
+import type { TransferPreference } from "./transfers";
 export const maxSpaces = 10;
 export const departureOrigin = "AmanVilla Parking";
 export type Language = "en" | "ms";
 
-type ErrorCode = "customer" | "primaryPhone" | "secondaryPhone" | "duplicatePhone" | "parking" | "vehicles" | "departure" | "return" | "order" | "terms" | "invalid";
-type Shuttle = { routeId: string; origin: string; destination: string; estimatedEnd: string; pickup: string; passengers: number; suitcases: number; smallSuitcases: number; flight: string | null; notes: string | null };
+type ErrorCode = "customer" | "primaryPhone" | "secondaryPhone" | "duplicatePhone" | "parking" | "vehicles" | "departure" | "return" | "transfer" | "order" | "terms" | "invalid";
+type Shuttle = { routeId: string; origin: string; destination: string; estimatedEnd: string; pickup: string; passengers: number; suitcases: number; smallSuitcases: number; flight: string | null; notes: string | null; transferPreference?: TransferPreference };
 
 class InputError extends Error {
   readonly code: ErrorCode;
@@ -72,6 +74,10 @@ function shuttle(form: FormData, direction: "departure" | "return", start: strin
   const destination = text(form, direction + "Destination");
   const route = routes.find(candidate => candidate.destination.id === destination
     && (direction === "departure" ? candidate.origin.name === departureOrigin : candidate.origin.id === origin));
+  const preference = readTransferPreference(text(form, direction + "TransferPreference"), direction);
+  if (route && !preference) {
+    throw new InputError("transfer");
+  }
   const pickup = localTime(readDateTime(key => form.get(key), direction + "Pickup"));
   const passengers = integer(text(form, direction + "Passengers"), 1, 100);
   const suitcases = integer(text(form, direction + "Suitcases"), 0, 100);
@@ -87,6 +93,7 @@ function shuttle(form: FormData, direction: "departure" | "return", start: strin
     routeId: route.id, origin: route.origin.name, destination: route.destination.name,
     estimatedEnd: new Date(Date.parse(pickup) + route.estimated_duration_minutes * 60000).toISOString(),
     pickup, passengers, suitcases, smallSuitcases, flight: flight || null, notes: notes || null,
+    ...(preference ? { transferPreference: preference } : {}),
   };
 }
 

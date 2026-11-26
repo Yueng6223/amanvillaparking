@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
+import test from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import { btree_gist } from "@electric-sql/pglite/contrib/btree_gist";
+import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
+
+test("vehicle-only quoting and reservations work independently of driver staffing", async t => {
+  const db = new PGlite({ extensions: { btree_gist, pgcrypto } });
+  t.after(() => db.close());
+  const admin = "00000000-0000-4000-8000-000000000001";
+  await db.exec(`
+    create role anon; create role authenticated; create role service_role bypassrls;
+    create schema auth; create table auth.users (id uuid primary key, email text, invited_at timestamptz);
+    create function auth.uid() returns uuid language sql stable as $$
+      select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid;
+    $$;
+    grant usage on schema auth to anon, authenticated;
+  `);
+  const migrations = new URL("../supabase/migrations/", import.meta.url);
+  for (const file of (await readdir(migrations)).filter(name => name.endsWith(".sql")).sort()) {
+    await db.exec(await readFile(new URL(file, migrations), "utf8"));
+  }
+  await db.exec(`
+    insert into auth.users(id) values ('${admin}');
+    insert into public.user_profiles(id, role, full_name, email) values ('${admin}', 'admin', 'Admin', 'admin@example.test');
+    insert into public.booking_rates values (1, 10, 8, 0, 0);
+    update public.shuttle_routes set fare_myr = 30, estimated_duration_minutes = 30, buffer_minutes = 10;
+  `);
+  const rows = async (sql, args) => (await db.query(sql, args)).rows;
+  const role = async name => {
+    await db.exec("reset role; set role " + name);
+    await rows("select set_config('request.jwt.claim.sub', $1, false)", [name === "authenticated" ? admin : ""]);
+  };
+  const route = async (origin, destination) => (await rows(`select r.id from public.shuttle_routes r
+    join public.shuttle_locations o on o.id=r.origin join public.shuttle_locations d on d.id=r.destination
+    where o.name=$1 and d.name=$2`, [origin, destination]))[0].id;
+  const outbound = await route("AmanVilla Parking", "KLIA T1");
+  const inbound = await route("KLIA T1", "AmanVilla Parking");
+  await role("authenticated");
+  const fleet = {};
+  for (const [name, large, small] of [["C", 2, 3], ["H", 2, 2], ["A", 4, 2], ["N", 4, 2]]) {
+    const [{ id }] = await rows("select public.admin_save_shuttle_vehicle(null,$1,$2,'Van',4,$3,true,$4) as id",
+      [name, name + "123", large, small]);
+    fleet[name] = id;
+    if (name === "A" || name === "N") {
+      await rows("select public.admin_save_vehicle_capacity_profile($1,null,'Extended seating',6,2,1,true)", [id]);
+    }
+  }
+  async function activate(names) {
+    await db.exec("reset role");
+    await rows("update public.shuttle_vehicles set is_active = id = any($1::uuid[])", [names.map(name => fleet[name])]);
+    await role("authenticated");
+  }
+  const request = pickup => ({ passengers: 6, suitcases: 2, smallSuitcases: 1, pickup });
+  const at = day => "2049-02-" + day + "T10:00:00+08:00";
+  const estimate = async (pickup, extra = {}) => (await rows("select public.preview_shuttle_vehicle_quote($1,$2) as quote",
+    [outbound, JSON.stringify({ ...request(pickup), ...extra })]))[0].quote;
+  for (const [names, vehicles] of [[["C","H","A","N"], 1], [["C","H"], 2], [["A"], 1], [["N"], 1], [["C"], 0], [[], 0]]) {
+    await activate(names);
+    if (vehicles) {
+      const price = await estimate(at("01"));
+      assert.deepEqual([price.requiredVehicles, price.charge], [vehicles, (30 * vehicles).toFixed(2)]);
+    } else await assert.rejects(estimate(at("01")), { code: "PR006" });
+  }
+  await activate(["A"]);
+  // Neither mixing both profiles' maxima nor using the physical vehicle twice is allowed.
+  await assert.rejects(estimate(at("01"), { suitcases: 4 }), { code: "PR006" });
+  const start = day => "2049-02-" + day + "T08:00:00+08:00";
+  const end = day => "2049-02-" + day + "T18:00:00+08:00";
+  const quote = async (day, returnTrip = null, departureTrip = request(at(day))) => (await rows(`select public.preview_booking_quote('covered',$1,$2,1,$3,$4,true,false,$5,$6)->'quote' as quote`,
+    [start(day), end(day), departureTrip.routeId ?? outbound, returnTrip?.routeId ?? null, JSON.stringify(departureTrip), returnTrip && JSON.stringify(returnTrip)]))[0].quote;
+  const returnPickup = pickup => ({ ...request(pickup), routeId: inbound });
+  await assert.rejects(quote("01", returnPickup(at("01"))), { code: "PR006" });
+  const backToBack = await quote("01", returnPickup("2049-02-01T10:40:00+08:00"));
+  assert.equal(backToBack.returnShuttle.requiredVehicles, 1);
+  await assert.rejects(quote("01", { ...returnPickup("2049-02-01T10:40:00+08:00"), routeId: outbound }), { code: "PR006" });
+
+  async function submit(day, index, departure = { ...request(at(day)), routeId: outbound, transferPreference: "together" }, returning = null) {
+    await role("service_role");
+    const approved = await quote(day, returning, departure);
+    const [{ receipt }] = await rows("select public.submit_guest_booking(gen_random_uuid(),$1,$2,$2) as receipt", [JSON.stringify({
+      name: "Vehicle-only fixture", phone: "+6012345600" + index, type: "covered", start: start(day), end: end(day),
+      vehicles: [{ plate: "VEH10" + index, model: "Car" }],
+      departure, return: returning, reviewedQuote: approved,
+    }), "vehicle-only-" + index]);
+    assert.equal(receipt.status, "ok");
+    await role("authenticated");
+    return (await rows("select id, updated_at from public.bookings where reference=$1", [receipt.reference]))[0];
+  }
+  const confirm = (booking, approved = null) => rows("select public.admin_confirm_with_vehicle_quote($1,$2,$3)",
+    [booking.id, booking.updated_at, approved && JSON.stringify(approved)]);
+  const first = await submit("03", 1);
+  const second = await submit("03", 2);
+  assert.equal((await estimate(at("03"))).charge, "30.00");
+  await confirm(first);
+  await assert.rejects(estimate(at("03")), { code: "PR006" });
+  await assert.rejects(confirm(second), { code: "PR006" });
+  const [{ detail }] = await rows("select public.admin_booking_detail($1) as detail", [first.id]);
+  assert.equal(detail.booking.status, "confirmed");
+  assert.equal(detail.staffing, "unassigned");
+  const [{ id: extended }] = await rows("select id from public.shuttle_vehicle_capacity_profiles where vehicle_id=$1 and name='Extended seating'", [fleet.A]);
+  const job = detail.jobs[0];
+  await rows("select public.admin_save_dispatch($1,$2,$3,null)", [job.id, job.updated_at,
+    JSON.stringify([{ vehicle_id: fleet.A, profile_id: extended, driver_id: null }])]);
+  const [{ job: assigned }] = await rows("select public.admin_dispatch_job($1) as job", [job.id]);
+  assert.equal(assigned.vehicle_plan[0].profile, "Extended seating");
+  assert.equal(assigned.fully_staffed, false);
+  assert.equal(assigned.pairs[0].driver_id, null);
+  await rows("select public.admin_save_resource_block('vehicle',$1,null,$2,$3,'Maintenance',false)", [fleet.A, start("03"), end("03")]);
+  const [{ alerts }] = await rows("select public.admin_vehicle_commitment_alerts('2049-02-03','2049-02-03') as alerts");
+  assert.equal(alerts[0].job_id, job.id);
+  assert.equal((await rows("select status from public.bookings where id=$1", [first.id]))[0].status, "confirmed");
+
+  // Driver management and staffing changes never touch the customer quote.
+  await rows("select public.admin_save_driver(null,'Inactive fixture',null,'INACTIVE',false)");
+  await submit("04", 3);
+  const [{ id: driver }] = await rows("select public.admin_save_driver(null,'Unavailable fixture',null,'LEAVE',true) as id");
+  const noHours = await estimate(at("05"));
+  for (let day = 0; day < 7; day++) {
+    await rows("select public.admin_save_driver_shift($1,null,$2,'00:00','24:00',null,null,true)", [driver, day]);
+  }
+  assert.deepEqual(await estimate(at("05")), noHours);
+  await rows("select public.admin_save_resource_block('driver',$1,null,$2,$3,'Leave',false)", [driver, start("05"), end("05")]);
+  assert.deepEqual(await estimate(at("05")), noHours);
+  await confirm(await submit("05", 4));
+  const [{ total }] = await rows("select total_amount_myr::text as total from public.bookings where id=$1", [first.id]);
+  assert.equal(total, "40.00");
+
+  await activate(["C","H","A","N"]);
+  const changed = await submit("06", 5);
+  await rows("select public.admin_save_resource_block('vehicle',$1,null,$2,$3,'Maintenance',false)", [fleet.A, start("06"), end("06")]);
+  await rows("select public.admin_save_resource_block('vehicle',$1,null,$2,$3,'Unavailable',false)", [fleet.N, start("06"), end("06")]);
+  assert.equal((await estimate(at("06"))).charge, "60.00");
+  await assert.rejects(confirm(changed), { code: "PR002" });
+  const [{ quote: amendment }] = await rows("select public.admin_preview_vehicle_confirmation($1,$2) as quote", [changed.id, changed.updated_at]);
+  assert.equal(amendment.departure, "60.00");
+  await confirm(changed, amendment);
+  assert.equal((await rows("select count(*)::integer as n from public.booking_price_snapshots where booking_id=$1", [changed.id]))[0].n, 2);
+
+  const group = { ...request(at("08")), routeId: outbound, suitcases: 4, smallSuitcases: 2, transferPreference: "together" };
+  const separate = { ...group, passengers: 1, suitcases: 0, smallSuitcases: 0, transferPreference: "airport_dropoff_first" };
+  assert.equal((await quote("08", null, group)).departure, "60.00");
+  assert.equal((await quote("08", null, separate)).departure, "30.00");
+  assert.equal((await quote("08", null, { ...separate, passengers: 3 })).departureShuttle.requiredVehicles, 1);
+  const collectCar = { ...separate, routeId: inbound, pickup: "2049-02-08T15:00:00+08:00", transferPreference: "car_collection_first" };
+  const bothSeparate = await quote("08", collectCar, separate);
+  assert.deepEqual([bothSeparate.departure, bothSeparate.returning, bothSeparate.total], ["30.00", "30.00", "70.00"]);
+  const togetherReturn = { ...group, routeId: inbound, pickup: collectCar.pickup };
+  assert.equal((await quote("08", togetherReturn, separate)).returning, "60.00");
+  await assert.rejects(submit("08", 6, { ...group, transferPreference: "car_collection_first" }), { code: "TR001" });
+  await assert.rejects(submit("08", 6, { ...group, transferPreference: undefined }), { code: "TR001" });
+  const separateBooking = await submit("08", 6, separate, collectCar);
+  const [{ detail: pending }] = await rows("select public.admin_booking_detail($1) as detail", [separateBooking.id]);
+  assert.equal(pending.booking.status, "pending_confirmation");
+  assert.deepEqual(pending.jobs.map(job => job.transfer_preference), ["airport_dropoff_first", "car_collection_first"]);
+  assert.equal((await quote("08", collectCar, separate)).total, "70.00");
+  const [{ job: dispatched }] = await rows("select public.admin_dispatch_job($1) as job", [pending.jobs[0].id]);
+  assert.equal(dispatched.transfer_preference, "airport_dropoff_first");
+  assert.equal(dispatched.passengers, 1);
+
+  const groupLater = { ...group, pickup: at("09") };
+  const amendable = await submit("09", 7, groupLater);
+  await confirm(amendable);
+  const [{ detail: confirmed }] = await rows("select public.admin_booking_detail($1) as detail", [amendable.id]);
+  const edit = {
+    name: "Vehicle-only fixture", phone: "+60123456007", type: "covered", start: start("09"), end: end("09"),
+    vehicles: confirmed.vehicles.map(vehicle => ({ id: vehicle.id, plate: vehicle.registration_number, model: vehicle.model })),
+    departure: { ...separate, enabled: true, version: confirmed.jobs[0].updated_at, requested: at("09"),
+      origin: "AmanVilla Parking", destination: "KLIA T1" },
+  };
+  const revision = (await rows("select public.preview_admin_booking_revision($1,$2,$3) as quote",
+    [amendable.id, confirmed.booking.updated_at, JSON.stringify(edit)]))[0].quote;
+  assert.equal(revision.departure, "30.00");
+  const amend = data => rows("select public.admin_save_booking($1,$2,$3)", [amendable.id, confirmed.booking.updated_at, JSON.stringify(data)]);
+  await assert.rejects(amend(edit), { code: "PR002" });
+  const snapshots = () => rows("select quote->>'departure' as charge from public.booking_price_snapshots where booking_id=$1 order by revision", [amendable.id]);
+  assert.deepEqual(await snapshots(), [{ charge: "60.00" }]);
+  await amend({ ...edit, reviewedQuote: revision });
+  assert.deepEqual(await snapshots(), [{ charge: "60.00" }, { charge: "30.00" }]);
+  const [{ detail: amended }] = await rows("select public.admin_booking_detail($1) as detail", [amendable.id]);
+  assert.equal(amended.jobs[0].transfer_preference, "airport_dropoff_first");
+  assert.equal(amended.jobs[0].requested_passengers, 1);
+  assert.equal(amended.booking.status, "confirmed");
+
+  const erl = await route("AmanVilla Parking", "ERL Salak Tinggi");
+  const erlBooking = await submit("11", 8, { ...separate, routeId: erl, pickup: at("11") });
+  const [{ detail: erlDetail }] = await rows("select public.admin_booking_detail($1) as detail", [erlBooking.id]);
+  assert.equal(erlDetail.jobs[0].transfer_preference, "airport_dropoff_first");
+  await activate(["A"]);
+  const alternate = { ...separate, pickup: at("10") };
+  assert.equal((await estimate(at("10"), alternate)).charge, "30.00");
+  await assert.rejects(estimate(at("10"), { ...group, pickup: at("10") }), { code: "PR006" });
+  await assert.rejects(quote("10", { ...collectCar, pickup: at("10") }, alternate), { code: "PR006" });
+  await activate([]);
+  await assert.rejects(estimate(at("10"), alternate), { code: "PR006" });
+});

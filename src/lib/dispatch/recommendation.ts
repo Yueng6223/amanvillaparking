@@ -3,8 +3,14 @@ import type { Recommendation, VehicleChoice } from "./model";
 type Combination = { seats: number; luggage: number; smallLuggage: number; choices: VehicleChoice[] };
 
 export function recommendVehicles(available: VehicleChoice[], drivers: number, passengers: number, suitcases: number, smallSuitcases = 0): Recommendation {
-  const maxPairs = Math.min(100, drivers, available.length);
-  const result: Recommendation = { choices: [], availableDrivers: drivers, availableVehicles: available.length, reasons: [] };
+  const vehicles = new Map<string, VehicleChoice[]>();
+  for (const option of available) {
+    const profiles = vehicles.get(option.id) ?? [];
+    profiles.push(option);
+    vehicles.set(option.id, profiles);
+  }
+  const maxPairs = Math.min(100, drivers, vehicles.size);
+  const result: Recommendation = { choices: [], availableDrivers: drivers, availableVehicles: vehicles.size, reasons: [] };
   if (maxPairs === 0) {
     return { ...result, reasons: [drivers === 0 ? "No drivers are available for this interval." : "No vehicles are available for this interval."] };
   }
@@ -14,9 +20,9 @@ export function recommendVehicles(available: VehicleChoice[], drivers: number, p
   const states = Array.from({ length: maxPairs + 1 }, () => new Map<number, Combination>());
   states[0].set(0, { seats: 0, luggage: 0, smallLuggage: 0, choices: [] });
   let best: Combination | undefined;
-  for (const vehicle of available) {
+  for (const profiles of vehicles.values()) {
     for (let count = Math.min(maxPairs, best ? best.choices.length - 1 : maxPairs); count > 0; count--) {
-      for (const state of states[count - 1].values()) {
+      for (const state of states[count - 1].values()) for (const vehicle of profiles) {
         const seats = state.seats + vehicle.seats;
         const luggage = state.luggage + vehicle.luggage;
         const smallLuggage = state.smallLuggage + (vehicle.smallLuggage ?? 0);
@@ -38,7 +44,7 @@ export function recommendVehicles(available: VehicleChoice[], drivers: number, p
     ] };
   }
 
-  const maximum = (field: "seats" | "luggage" | "smallLuggage") => available.map(vehicle => vehicle[field] ?? 0)
+  const maximum = (field: "seats" | "luggage" | "smallLuggage") => [...vehicles.values()].map(profiles => Math.max(...profiles.map(vehicle => vehicle[field] ?? 0)))
     .sort((a, b) => b - a).slice(0, maxPairs).reduce((sum, capacity) => sum + capacity, 0);
   const seats = maximum("seats");
   const luggage = maximum("luggage");

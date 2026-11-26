@@ -4,22 +4,26 @@ import { Suspense } from "react";
 import { ArrowRight, BusFront } from "lucide-react";
 import { requirePageRole } from "@/lib/auth/authorize";
 import { Card, PageHeader } from "@/components/ui";
-import { Discounts, ParkingRates, type Discount, type Rates } from "./pricing-forms";
+import { malaysiaDate } from "@/lib/parking/calendar";
+import { Discounts, ParkingRates, ScheduledRates, type Discount, type Rates, type ScheduledRate } from "./pricing-forms";
 
 export const metadata: Metadata = { title: "Pricing & Discounts | AmanVilla Parking" };
 
 async function PricingSettings() {
   const client = await requirePageRole("admin");
-  const [rateResult, tiersResult] = await Promise.all([
+  const [rateResult, tiersResult, scheduleResult] = await Promise.all([
     client.from("booking_rates").select("covered,uncovered").maybeSingle(),
-    client.from("long_stay_discounts").select("id,min_days,max_days,percentage,active").order("min_days").order("id"),
+    client.from("long_stay_discounts").select("id,min_days,max_days,percentage,active,validity_type,start_date,end_date").order("min_days").order("id"),
+    client.from("scheduled_parking_rates").select("id,name,parking_type,daily_rate,start_date,end_date,is_active").order("start_date").order("name"),
   ]);
-  if (rateResult.error || tiersResult.error) return <p role="alert">Pricing settings could not be loaded.</p>;
+  if (rateResult.error || tiersResult.error || scheduleResult.error) return <p role="alert">Pricing settings could not be loaded.</p>;
   const rates = rateResult.data as Rates | null;
   const tiers = tiersResult.data as Discount[];
+  const today = malaysiaDate(new Date());
 
   return <div className="space-y-4">
     <ParkingRates rates={rates} />
+    <ScheduledRates rates={rates} promotions={scheduleResult.data as ScheduledRate[]} today={today} />
     <Card className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3 p-4 sm:px-5">
       <div className="flex min-w-0 items-center gap-3">
         <span className="rounded-lg bg-teal-50 p-2.5 text-teal-800"><BusFront size={20} aria-hidden="true" /></span>
@@ -32,7 +36,7 @@ async function PricingSettings() {
         Manage fares <ArrowRight size={16} aria-hidden="true" />
       </Link>
     </Card>
-    <Discounts tiers={tiers} />
+    <Discounts tiers={tiers} today={today} />
   </div>;
 }
 

@@ -15,10 +15,14 @@ export async function dispatchAvailability(client: SupabaseClient, job: Dispatch
   if (!job.dispatch_start || !job.dispatch_end) return { error: dispatchConfigurationWarning(job) ?? undefined };
   const resources = await readDispatchResources(client, { start: job.dispatch_start, end: job.dispatch_end }, { excludeJobId: job.id });
   if (!resources) return { error: "Availability could not be loaded. Try again." };
-  const vehicles = resources.vehicles.filter(item => !item.issue).map(vehicle => ({
-    id: vehicle.id, name: vehicle.name, seats: vehicle.passenger_capacity ?? 0, luggage: vehicle.large_suitcase_capacity ?? 0,
-    smallLuggage: vehicle.small_suitcase_capacity ?? 0,
-  }));
+  const vehicles = resources.vehicles.filter(item => !item.issue).flatMap(vehicle => vehicle.profiles
+    ? vehicle.profiles.map(profile => ({
+      id: vehicle.id, name: vehicle.name, seats: profile.passenger_capacity, luggage: profile.large_suitcase_capacity,
+      smallLuggage: profile.small_suitcase_capacity, profileId: profile.id, profileName: profile.name,
+    })) : [{
+      id: vehicle.id, name: vehicle.name, seats: vehicle.passenger_capacity ?? 0, luggage: vehicle.large_suitcase_capacity ?? 0,
+      smallLuggage: vehicle.small_suitcase_capacity ?? 0,
+    }]);
   return { result: {
     resources, passengers: job.passengers, suitcases: job.suitcases, smallSuitcases: job.small_suitcases ?? 0,
     recommendation: recommendVehicles(vehicles, resources.drivers.filter(item => !item.issue).length,
