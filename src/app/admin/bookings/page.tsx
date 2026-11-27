@@ -11,6 +11,8 @@ export const metadata: Metadata = { title: "Manage Bookings | AmanVilla Parking"
 
 type Query = Record<string, string | string[] | undefined>;
 const input = "mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm";
+const legacyFilters = { imported: "Imported bookings", review: "Requires verification", payment: "Unverified payment",
+  price: "Unverified legacy price", shuttle: "Incomplete shuttle requirements", capacity: "Capacity conflict or hold" };
 
 function Filter({ label, name, selected, options, all = true }: {
   label: string; name: string; selected: string | null; options: Record<string, string>; all?: boolean;
@@ -39,7 +41,10 @@ async function BookingResults({ searchParams }: { searchParams: Promise<Query> }
   const query = await searchParams;
   const filters = listFilters(query);
   const reversed = filters.p_from && filters.p_to && filters.p_from > filters.p_to;
-  const result = reversed ? null : await client.rpc("admin_list_bookings", filters);
+  const legacy = typeof query.legacy === "string" && Object.hasOwn(legacyFilters, query.legacy) ? query.legacy : null;
+  const result = reversed ? null : legacy
+    ? await client.rpc("admin_list_bookings_filtered", { ...filters, p_legacy: legacy })
+    : await client.rpc("admin_list_bookings", filters);
   const data = result?.data as { total: number; rows: BookingRow[] } | null | undefined;
   const page = filters.p_page;
   const pageCount = Math.max(1, Math.ceil((data?.total ?? 0) / 25));
@@ -74,6 +79,7 @@ async function BookingResults({ searchParams }: { searchParams: Promise<Query> }
           <Filter label="Parking type" name="parking" selected={filters.p_parking} options={parkingLabels} />
           <Filter label="Payment status" name="payment" selected={filters.p_payment} options={paymentLabels} />
           <Filter label="Shuttle staffing" name="assignment" selected={filters.p_assignment} options={staffingLabels} />
+          <Filter label="Legacy review" name="legacy" selected={legacy} options={legacyFilters} />
           <Filter label="Sort by" name="sort" selected={filters.p_sort} options={sortLabels} all={false} />
           <div className="flex items-end gap-4">
             <button className="min-h-10 rounded-lg bg-teal-700 px-4 text-sm font-semibold text-white">Apply filters</button>
@@ -94,7 +100,8 @@ async function BookingResults({ searchParams }: { searchParams: Promise<Query> }
               "Spaces", "Payment", "Booking status", "Shuttle staffing",
             ]}
               rows={data.rows.map(booking => [
-                <Link key="ref" href={basePath + "/" + booking.id} className="font-semibold text-teal-800 underline">{booking.reference ?? "View booking"}</Link>,
+                <div key="ref"><Link href={basePath + "/" + booking.id} className="font-semibold text-teal-800 underline">{booking.reference ?? "View booking"}</Link>
+                  {booking.legacy_booking_id && <p className="text-xs text-slate-600">{booking.legacy_booking_id}</p>}</div>,
                 <div key="customer"><p>{booking.customer_name ?? "Unknown customer"}</p><p className="text-xs text-slate-500">{booking.customer_phone}</p></div>,
                 displayDate(booking.parking_start_at), displayDate(booking.parking_end_at),
                 <div key="spaces">{booking.spaces} {booking.parking_type && <p className="text-xs text-slate-500">{parkingLabels[booking.parking_type]}</p>}</div>,

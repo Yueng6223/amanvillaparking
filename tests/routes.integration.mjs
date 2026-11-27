@@ -102,7 +102,6 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const invitationVerifications = [];
   const savedPasswords = {};
   let inviteConfirmed = false;
-  const linkedAdmins = [];
   const removedAdmins = [];
   const parkingRateChanges = [];
   const discountChanges = [];
@@ -206,11 +205,6 @@ test("production routes enforce authorization and private caching", { timeout: 3
         if (!removedAdmins.includes(otherAdminId)) admins.push({ id: otherAdminId, full_name: "Other Admin Fixture", email: "other@example.test" });
         response.end(JSON.stringify(admins));
       } else response.end(JSON.stringify([profiles[role]]));
-    } else if (request.url === "/rest/v1/rpc/admin_prepare_admin_invite" && role === "admin") {
-      const chunks = [];
-      for await (const chunk of request) chunks.push(chunk);
-      const { p_email: email } = JSON.parse(Buffer.concat(chunks).toString());
-      response.end(JSON.stringify(email !== "existing@example.test"));
     } else if (request.url === "/rest/v1/rpc/admin_pending_invitations" && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -219,11 +213,6 @@ test("production routes enforce authorization and private caching", { timeout: 3
         ? [{ id: newAdminId, email: "new.admin@example.test", email_confirmed: inviteConfirmed }] : []));
     } else if (request.url === "/rest/v1/rpc/can_complete_admin_invitation") {
       response.end(JSON.stringify(role === "invitee" && inviteConfirmed && !savedPasswords.invitee));
-    } else if (request.url === "/rest/v1/rpc/admin_link_admin_invite" && role === "admin") {
-      const chunks = [];
-      for await (const chunk of request) chunks.push(chunk);
-      linkedAdmins.push(JSON.parse(Buffer.concat(chunks).toString()));
-      response.end("null");
     } else if (request.url === "/rest/v1/rpc/admin_remove_administrator" && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -713,26 +702,10 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.equal(legacyAdminPage.status, 308);
   assert.equal(legacyAdminPage.headers.get("location"), invitePage);
   const administratorsHtml = await (await get(invitePage, "admin")).text();
-  assert.match(administratorsHtml, /Send invitation/);
+  assert.doesNotMatch(administratorsHtml, /Invite an administrator|Send invitation/);
   assert.match(administratorsHtml, /Remove admin access for Other Admin Fixture/);
   assert.doesNotMatch(administratorsHtml, /Remove admin access for Signed-in Admin/);
   assert.doesNotMatch(await (await get(invitePage, "driver")).text(), /Send invitation/);
-  const [inviteAdminAction] = Object.entries(references.node).find(([, record]) => record.exportedName === "inviteAdministrator");
-  async function postAdminInvite(role, email) {
-    const form = new FormData();
-    form.set("name", "New Admin Fixture");
-    form.set("email", email);
-    return (await fetch(origin + invitePage, {
-      method: "POST", redirect: "manual", body: await encodeReply([{ ok: false, message: "" }, form]),
-      headers: { Origin: origin, "Next-Action": inviteAdminAction, Accept: "text/x-component", cookie: sessionCookie(role) },
-    })).text();
-  }
-  assert.match(await postAdminInvite("driver", "new.admin@example.test"), /Active admin access is required/);
-  assert.match(await postAdminInvite("admin", "existing@example.test"), /That email already has an account/);
-  assert.deepEqual(adminInvitations, []);
-  assert.match(await postAdminInvite("admin", "NEW.Admin@example.test"), /Administrator invitation sent/);
-  assert.deepEqual(adminInvitations, [{ email: "new.admin@example.test", redirect: "http://localhost:3000/auth/invite" }]);
-  assert.deepEqual(linkedAdmins, [{ p_user_id: newAdminId, p_email: "new.admin@example.test", p_full_name: "New Admin Fixture" }]);
 
   async function postAction(path, name, fields, cookie, initial = "") {
     const [action] = Object.entries(references.node).find(([, record]) => record.exportedName === name);
@@ -748,12 +721,10 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(await (await resend("driver")).text(), /Active admin access is required/);
   assert.match(await (await resend("admin", otherAdminId)).text(), /no longer has a pending invitation/);
   assert.match(await (await resend("admin")).text(), /new password setup link was sent/);
-  assert.deepEqual(adminInvitations[1], adminInvitations[0]);
-  assert.equal(linkedAdmins.length, 1);
+  assert.deepEqual(adminInvitations, [{ email: "new.admin@example.test", redirect: "http://localhost:3000/auth/invite" }]);
   inviteConfirmed = true;
   assert.match(await (await resend("admin")).text(), /new password setup link was sent/);
   assert.deepEqual(recoveryInvitations, [{ email: "new.admin@example.test", redirect: "http://localhost:3000/auth/invite/recovery" }]);
-  assert.equal(linkedAdmins.length, 1);
 
   const recovery = "/auth/invite/recovery";
   const setup = "/auth/invite/setup";
@@ -986,7 +957,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   }
   const driversTab = await (await get(shuttlePath + "?tab=drivers", "admin")).text();
   assert.match(driversTab, /Roster fixture/);
-  assert.match(driversTab, /aria-haspopup="dialog"[^>]*>.*?Add driver<\/button>/s);
+  assert.doesNotMatch(driversTab, /Add driver/);
   const vehiclesTab = await (await get(shuttlePath + "?tab=vehicles", "admin")).text();
   assert.match(vehiclesTab, /Fleet fixture/);
   assert.match(vehiclesTab.replaceAll("<!-- -->", ""), /4 large · 0 small suitcases/);

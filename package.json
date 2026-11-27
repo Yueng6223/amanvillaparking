@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
     "test:routes": "node --test tests/routes.integration.mjs",
-    "test:concurrency": "node --test tests/parking-concurrency.integration.mjs"
+    "test:concurrency": "node --test tests/parking-concurrency.integration.mjs",
+    "legacy:bookings": "node scripts/legacy-booking-import.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

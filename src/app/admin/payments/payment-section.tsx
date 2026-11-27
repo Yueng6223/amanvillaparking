@@ -37,7 +37,7 @@ function PaymentOperations({ record }: { record: PaymentRecord }) {
   );
 }
 
-export function PaymentSection({ booking, summary, today }: { booking: string; summary: PaymentSummary | null; today: string }) {
+export function PaymentSection({ booking, summary, today, legacy }: { booking: string; summary: PaymentSummary | null; today: string; legacy?: boolean }) {
   if (!summary) return <Card className="space-y-2 p-5" ><h2 className="font-semibold">Payments</h2><p role="alert">Payment details could not be loaded. Refresh to try again.</p></Card>;
   return (
     <Card className="space-y-5 p-4 sm:p-5">
@@ -53,7 +53,7 @@ export function PaymentSection({ booking, summary, today }: { booking: string; s
       </dl>
 
       <div className="grid gap-3 lg:grid-cols-2">
-        <details className="rounded-lg border border-slate-200 p-3">
+        {!legacy && <details className="rounded-lg border border-slate-200 p-3">
           <summary className="cursor-pointer font-medium">Set booking total</summary>
           <div className="mt-3">
             <PaymentForm booking={booking} operation="total" label="Save total">
@@ -63,7 +63,7 @@ export function PaymentSection({ booking, summary, today }: { booking: string; s
               </label>
             </PaymentForm>
           </div>
-        </details>
+        </details>}
         <details className="rounded-lg border border-slate-200 p-3">
           <summary className="cursor-pointer font-medium">Record payment, deposit or refund</summary>
           <div className="mt-3">

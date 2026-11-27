@@ -42,6 +42,9 @@ Run the SQL files in filename order:
 28. `supabase/migrations/202611260028_transfer_preferences_all_routes.sql`
 29. `supabase/migrations/202611260029_scheduled_parking_pricing.sql`
 30. `supabase/migrations/202611260030_admin_invitation_resend.sql`
+31. `supabase/migrations/202611270031_legacy_booking_import.sql`
+
+See [Legacy booking import](LEGACY_BOOKING_IMPORT.md) for the production dry run, approval, deployment, and reconciliation steps for the approved legacy dataset.
 
 You can run each file in the Supabase SQL Editor. Confirm there are no red errors. Do not mark it complete until every statement reports success.
 
@@ -211,7 +214,7 @@ returning id, role, is_active;
 
 4. Open the invitation from your mailbox, accept it, and set your password. For an existing account with a password, sign in at `/login`. Confirm that you arrive at `/admin`. Bootstrap uses Dashboard access and requires no API key or password in SQL.
 
-After migration 022, an active AmanVilla admin can open **Administrators** below **Settings** in the sidebar to invite a new email address. The app uses the Auth email and `/auth/invite` setup from Section 7. Existing accounts are left as-is. If an email was sent and the app reports a linking failure, the Supabase project owner can verify the invited account under **Authentication → Users** and provision its admin profile from SQL Editor. For an additional admin, use the insertion above with the verified user's UUID and email, omitting the first-admin-only `not exists` clause and adding `on conflict (id) do nothing` before `returning`.
+New administrator and driver creation controls are temporarily hidden in AmanVilla. To add an administrator manually, the Supabase project owner can verify the invited account under **Authentication → Users** and provision its profile from SQL Editor. Use the insertion above with the verified user's UUID and email, omitting the first-admin-only `not exists` clause and adding `on conflict (id) do nothing` before `returning`. The recipient can use the Auth email and `/auth/invite` setup from Section 7.
 
 Migration 023 enables **Remove access** for other active administrators. It deactivates the app profile and records the change in the audit log. Auth accounts and historical records are preserved. An admin cannot remove their own access or the last active admin account.
 

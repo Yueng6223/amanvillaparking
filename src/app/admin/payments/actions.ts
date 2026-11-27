@@ -22,6 +22,7 @@ function paymentError(code: string, operation: string): Result {
       : "The refund exceeds the verified funds available.");
     case "PM005": return failure("This record has already been reviewed or reversed. Refresh to see the latest status.");
     case "PM006": return failure("This request was already used. Refresh the booking before recording another transaction.");
+    case "PM007": return failure("Use Legacy booking review to verify or change the agreed price.");
     default:
       console.error("Admin payment request failed", { code });
       return failure("The payment change could not be confirmed. Refresh or retry.");

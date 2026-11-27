@@ -14,6 +14,7 @@ import { basePath, displayDate, displayStatus, parkingLabels, staffingLabels, st
 import { activeShuttleRoutes, savedShuttleRoutes } from "@/lib/booking/route-catalog";
 import { transferLabel } from "@/lib/booking/transfers";
 import { BookingEditor, BookingOperations } from "../editor";
+import { LegacyBookingReview, type LegacyReview } from "../legacy-review";
 
 export const metadata: Metadata = { title: "Booking Details | AmanVilla Parking" };
 
@@ -54,7 +55,7 @@ function BookingOverview({ detail }: { detail: BookingDetail }) {
         <div><dt className="font-medium">Customer</dt><dd>{booking.customer_name ?? "—"} · {booking.customer_phone ?? "—"}</dd>
           {booking.secondary_phone && <dd>Secondary phone · {booking.secondary_phone}</dd>}<dd>{booking.customer_email}</dd></div>
         <div><dt className="font-medium">Parking</dt><dd>{booking.parking_type ? parkingLabels[booking.parking_type] : "—"}</dd><dd>{displayDate(booking.parking_start_at)} to {displayDate(booking.parking_end_at)}</dd></div>
-        <div><dt className="font-medium">Vehicles</dt>{vehicles.length ? vehicles.map(vehicle => <dd key={vehicle.id}>{vehicle.registration_number}{vehicle.model && " · " + vehicle.model}{vehicle.parking_space_code && " · Bay " + vehicle.parking_space_code}</dd>) : <dd>—</dd>}</div>
+        <div><dt className="font-medium">Vehicles</dt>{vehicles.length ? vehicles.map(vehicle => <dd key={vehicle.id}>{vehicle.registration_number ?? "Plate unknown"}{vehicle.model && " · " + vehicle.model}{vehicle.parking_space_code && " · Bay " + vehicle.parking_space_code}</dd>) : <dd>—</dd>}</div>
         <div><dt className="font-medium">Submitted</dt><dd>{displayDate(booking.created_at)}</dd></div>
         <div><dt className="font-medium">Actual check-in and check-out</dt><dd>{displayDate(booking.checked_in_at)} / {displayDate(booking.checked_out_at)}</dd></div>
         {booking.cancellation_reason && <div><dt className="font-medium">Closure reason</dt><dd>{booking.cancellation_reason}</dd></div>}
@@ -77,12 +78,16 @@ function ShuttleOverview({ detail }: { detail: BookingDetail }) {
       {detail.jobs.length === 0 && <p className="text-sm text-slate-600">No shuttle jobs.</p>}
       {detail.jobs.map(job => (
         <section key={job.id} className="space-y-2 rounded-lg border border-slate-200 p-3 text-sm">
-          <h3 className="font-semibold">{job.job_type === "departure" ? "Departure" : "Return"} · {job.status.replaceAll("_", " ")}</h3>
+          <h3 className="font-semibold">{job.job_type === "departure" ? "Departure" : "Return"} · {
+            job.legacy_review_state === "unverified" ? "Legacy review required" : job.legacy_review_state === "historical" ? "Historical request" : job.status.replaceAll("_", " ")
+          }</h3>
           <p>{job.pickup_location} to {job.destination}</p>
           <p>Transfer arrangement · {transferLabel(job.transfer_preference, job.job_type)}</p>
           <p>Requested pickup {displayDate(job.requested_pickup_at)}</p>
           <p>Scheduled pickup {displayDate(job.scheduled_pickup_at)} · End {displayDate(job.expected_end_at)}</p>
-          <p>{job.requested_passengers ?? detail.booking.passenger_count} passengers · {job.requested_large_suitcases ?? detail.booking.large_suitcase_count} large suitcases · {job.requested_small_suitcases ?? 0} small suitcases</p>
+          <p>{job.legacy_review_state && job.legacy_review_state !== "verified"
+            ? "See the legacy review for the original passenger and luggage details."
+            : <>{job.requested_passengers ?? detail.booking.passenger_count} passengers · {job.requested_large_suitcases ?? detail.booking.large_suitcase_count} large suitcases · {job.requested_small_suitcases ?? 0} small suitcases</>}</p>
           <p>Assigned shuttle vehicles: {new Set(job.assignments.filter(assignment => !assignment.released_at && assignment.vehicle_id).map(assignment => assignment.vehicle_id)).size}</p>
           {job.flight_number && <p>Flight {job.flight_number}</p>}
           {job.notes && <p className="whitespace-pre-wrap break-words">{job.notes}</p>}
@@ -141,8 +146,11 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
   if (!data) notFound();
   const detail = data as BookingDetail;
   const { booking } = detail;
+  const legacy = booking.legacy_booking_id ? await client.rpc("admin_legacy_booking_review", { p_booking: id }) : null;
+  const legacyReview = legacy?.data as (LegacyReview & { capacity_review: boolean; evaluated_at: string }) | null;
   const latestQuote = quotes.data?.[0] as { revision: number; quote: BookingQuote; quoted_at: string } | undefined;
-  const editable = ["draft", "pending_confirmation", "confirmed"].includes(booking.status);
+  const editable = ["draft", "pending_confirmation", "confirmed"].includes(booking.status)
+    && (!booking.legacy_booking_id || detail.vehicles.every(vehicle => vehicle.registration_number !== null));
   const missingRoutes = detail.jobs.flatMap(job => job.route_id && !routes.some(route => route.id === job.route_id) ? [job.route_id] : []);
   const editorRoutes = editable ? [...routes, ...await savedShuttleRoutes(client, missingRoutes)] : routes;
   return (
@@ -155,6 +163,8 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
         </Link>} />
       <div className="space-y-4">
         <BookingOverview detail={detail} />
+        {legacyReview && <LegacyBookingReview detail={detail} review={legacyReview} now={Date.parse(legacyReview.evaluated_at)} capacityReview={legacyReview.capacity_review} />}
+        {legacy?.error && <p role="alert">Legacy review information could not be loaded.</p>}
         <BookingOperations detail={{ booking, staffing: detail.staffing }} quote={latestQuote?.quote} key={"actions-" + booking.updated_at} />
         <ShuttleOverview detail={detail} />
         {latestQuote && <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
@@ -162,7 +172,8 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
           <p className="text-sm text-slate-600">Revision {latestQuote.revision} · {displayDate(latestQuote.quoted_at)}</p>
           <PriceBreakdown quote={latestQuote.quote} />
         </section>}
-        <PaymentSection booking={id} summary={payment.error ? null : payment.data as PaymentSummary | null} today={malaysiaDate(new Date())} />
+        <PaymentSection booking={id} summary={payment.error ? null : payment.data as PaymentSummary | null}
+          today={malaysiaDate(new Date())} legacy={!!booking.legacy_booking_id} />
         {editable && <details className="rounded-xl border border-slate-200 bg-white p-4" key={"editor-" + booking.updated_at}>
           <summary className="cursor-pointer font-semibold">Edit booking details</summary>
           <div className="mt-4"><BookingEditor routes={editorRoutes} quote={latestQuote?.quote} detail={{ booking, vehicles: detail.vehicles, jobs: detail.jobs }} /></div>

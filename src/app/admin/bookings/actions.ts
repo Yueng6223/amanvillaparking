@@ -8,6 +8,32 @@ import { normalizeBookingPhone } from "@/lib/booking/phone.mjs";
 import { basePath } from "@/lib/admin-bookings/model";
 import type { BookingQuote } from "@/lib/booking/pricing";
 
+export async function reviewLegacyBooking(id: string, kind: string, _previous: string, form: FormData) {
+  const { client, status } = await checkAccess("admin");
+  if (status !== 200 || !isUuid(id)) return "Active admin access is required.";
+  const fields: Record<string, string[]> = {
+    flag: ["flag"], payment: [], vehicle: ["vehicle", "plate", "model"],
+    price: ["agreed", "parking", "departure", "returning", "discount", "reason"],
+    shuttle: ["job", "pickup", "passengers", "large", "small"], historical: ["job"],
+  };
+  if (!Object.hasOwn(fields, kind)) return "Invalid review action.";
+  const values = Object.fromEntries(fields[kind].map(key => [key, formText(form, key)]));
+  if (kind === "price" && form.get("agreedConfirmed") !== "on") return "Confirm the agreed price with the customer before saving.";
+  if (kind === "payment" && form.get("paymentConfirmed") !== "on") return "Check the actual payments before marking the status verified.";
+  if (kind === "historical" && form.get("historicalConfirmed") !== "on") return "Verify that this request no longer needs dispatch.";
+  if (kind === "shuttle") {
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(values.pickup)
+      || !["passengers", "large", "small"].every(key => /^\d{1,3}$/.test(values[key]))) {
+      return "Enter a Malaysia pickup time and verified counts.";
+    }
+    values.pickup += "+08:00";
+  }
+  const { error } = await client.rpc("admin_review_legacy_booking", { p_booking: id, p_kind: kind, p_values: values });
+  if (error) return error.code === "22023" || error.code === "PM001" ? error.message : "The review could not be saved.";
+  for (const path of [basePath + "/" + id, basePath, "/admin/dispatch", "/admin/parking", "/admin/payments"]) revalidatePath(path);
+  return "Review saved.";
+}
+
 function mutationError(error: { code: string; message: string }) {
   if (error.code === "AV001" || error.message.startsWith("Parking capacity unavailable")) {
     return "Parking capacity is insufficient for these dates and spaces.";

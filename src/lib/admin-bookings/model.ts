@@ -32,6 +32,7 @@ export type Direction = "departure" | "return";
 
 export type BookingRow = {
   id: string;
+  legacy_booking_id?: string | null;
   reference: string | null;
   customer_name: string | null;
   customer_phone: string | null;
@@ -47,6 +48,7 @@ export type BookingRow = {
 
 export type BookingRecord = {
   id: string;
+  legacy_booking_id?: string | null;
   reference: string | null;
   status: BookingStatus;
   customer_name: string | null;
@@ -69,7 +71,7 @@ export type BookingRecord = {
 
 export type BookingVehicle = {
   id: string;
-  registration_number: string;
+  registration_number: string | null;
   make: string | null;
   model: string | null;
   parking_space_code: string | null;
@@ -87,6 +89,7 @@ type Assignment = {
 };
 
 export type BookingJob = {
+  legacy_review_state?: "unverified" | "historical" | "verified" | null;
   transfer_preference?: import("@/lib/booking/transfers").TransferPreference | null;
   id: string;
   job_type: Direction;
@@ -99,7 +102,7 @@ export type BookingJob = {
   destination: string;
   requested_passengers: number | null;
   requested_large_suitcases: number | null;
-  requested_small_suitcases?: number;
+  requested_small_suitcases?: number | null;
   flight_number: string | null;
   notes: string | null;
   assignment_conflict: string | null;

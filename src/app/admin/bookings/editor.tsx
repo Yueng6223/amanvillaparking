@@ -110,7 +110,7 @@ export function BookingEditor({ detail, routes, quote }: { detail: EditDetail; r
   const staged = useRef<FormData>(null);
   const nextVehicle = useRef(0);
   const [vehicles, setVehicles] = useState(() => detail.vehicles.length
-    ? detail.vehicles.map(v => ({ key: v.id, id: v.id, plate: v.registration_number, model: v.model ?? "" }))
+    ? detail.vehicles.map(v => ({ key: v.id, id: v.id, plate: v.registration_number ?? "", model: v.model ?? "" }))
     : [{ key: "initial", id: "", plate: "", model: "" }]);
   const previewKey = revision || vehicles.length !== Math.max(1, detail.vehicles.length) ? revision + ":" + vehicles.length : "";
   const currentPreview = preview?.key === previewKey ? preview.result : undefined;
@@ -187,8 +187,11 @@ export function BookingEditor({ detail, routes, quote }: { detail: EditDetail; r
               setVehicles([...vehicles, { key: "new-" + nextVehicle.current++, id: "", plate: "", model: "" }]);
             }}>Add vehicle</button>
           </Section>
-          <ShuttleEdit direction="departure" job={detail.jobs.find(job => job.job_type === "departure")} detail={detail} routes={routes} parkingSpaces={vehicles.length} />
-          <ShuttleEdit direction="return" job={detail.jobs.find(job => job.job_type === "return")} detail={detail} routes={routes} parkingSpaces={vehicles.length} />
+          {(["departure", "return"] as const).map(direction => {
+            const job = detail.jobs.find(job => job.job_type === direction);
+            if (job?.legacy_review_state === "unverified" || job?.legacy_review_state === "historical") return null;
+            return <ShuttleEdit key={direction} direction={direction} job={job} detail={detail} routes={routes} parkingSpaces={vehicles.length} />;
+          })}
           {currentPreview?.quote ? <PriceBreakdown quote={currentPreview.quote} />
             : !previewKey || (currentPreview && !currentPreview.error) ? quote && <PriceBreakdown quote={quote} /> : null}
           {previewKey && !currentPreview && <p role="status" className="text-sm text-slate-600">Checking revised pricing…</p>}

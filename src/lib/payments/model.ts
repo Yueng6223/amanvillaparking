@@ -5,7 +5,7 @@ export const paymentMethods = {
 export const allPaymentMethods = { ...paymentMethods, card: "Card (legacy)", fpx: "FPX (legacy)" } as const;
 export const paymentKinds = { payment: "Payment", deposit: "Deposit", refund: "Refund", reversal: "Reversal" } as const;
 export const reviewLabels = { unverified: "Unverified", verified: "Verified", rejected: "Rejected" } as const;
-export const financialLabels = { pending: "Pending", partially_paid: "Partially Paid", paid: "Paid", refunded: "Refunded" } as const;
+export const financialLabels = { pending: "Pending", partially_paid: "Partially Paid", paid: "Paid", refunded: "Refunded", unknown: "Unverified legacy payment" } as const;
 
 export type PaymentState = keyof typeof financialLabels;
 export type PaymentRecord = {

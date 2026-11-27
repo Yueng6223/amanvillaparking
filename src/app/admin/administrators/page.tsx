@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Card, PageHeader } from "@/components/ui";
 import { requirePageRole } from "@/lib/auth/authorize";
-import { AdministratorInviteForm, RemoveAdministrator, ResendAdministratorInvitation } from "./invite-form";
+import { RemoveAdministrator, ResendAdministratorInvitation } from "./invite-form";
 
 export const metadata: Metadata = { title: "Administrators | AmanVilla Parking" };
 
@@ -16,7 +16,7 @@ async function AdministratorAccess() {
   const currentId = auth?.claims.sub;
   const pendingIds = new Set((pending as { id: string }[] | null)?.map(invitation => invitation.id));
 
-  return <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+  return <div className="max-w-3xl">
     <Card className="space-y-3 p-5">
       <h2 className="font-semibold">Current administrators</h2>
       {pendingError && <p role="status" className="text-sm text-slate-600">Invitation status could not be loaded.</p>}
@@ -37,17 +37,12 @@ async function AdministratorAccess() {
           </li>)}
         </ul>}
     </Card>
-    <Card className="space-y-4 p-5">
-      <h2 className="font-semibold">Invite an administrator</h2>
-      <p className="text-sm text-slate-600">This grants full AmanVilla admin access. The recipient can open the email to set their own password.</p>
-      <AdministratorInviteForm />
-    </Card>
   </div>;
 }
 
 export default function AdministratorsPage() {
   return <>
-    <PageHeader title="Administrators" description="Invite administrators and manage who has access." />
+    <PageHeader title="Administrators" description="Manage administrator access." />
     <Suspense fallback={<p role="status">Checking admin access…</p>}><AdministratorAccess /></Suspense>
   </>;
 }

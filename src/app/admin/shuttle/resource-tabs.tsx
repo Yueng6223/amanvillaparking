@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Card } from "@/components/ui";
-import { DriverEditor, VehicleEditor } from "@/components/resources/management";
+import { VehicleEditor } from "@/components/resources/management";
 import { ActiveBadge, actionButton, ManagementTable } from "./management-table";
 import { AddResource } from "./management-modal";
 
@@ -17,7 +17,6 @@ export async function DriversTab({ client }: { client: SupabaseClient }) {
         <h2 className="font-semibold">Driver roster</h2>
         <p className="mt-0.5 text-sm text-slate-600">Manage driver details and login access. Check availability from each driver’s details.</p>
       </div>
-      <AddResource label="Add driver"><DriverEditor /></AddResource>
     </div>
     {error ? <p role="alert" className="border-t border-slate-200 px-4 py-3 text-sm text-red-700">Could not load the driver roster. Refresh to try again.</p>
       : !data.length ? <p className="border-t border-slate-200 px-4 py-3 text-sm text-slate-600">No drivers have been registered.</p>
