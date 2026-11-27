@@ -9,7 +9,10 @@ export const statusLabels = {
 } as const;
 export const parkingLabels = { covered: "Covered", uncovered: "Uncovered" } as const;
 export const paymentLabels = financialLabels;
-export const staffingLabels = { full: "Fully Assigned", partial: "Partially Assigned", unassigned: "Unassigned", none: "No Shuttle Required" } as const;
+export const staffingLabels = {
+  full: "Fully Assigned", partial: "Partially Assigned", unassigned: "Unassigned",
+  none: "No Shuttle Required",
+} as const;
 export const sortLabels = {
   submitted: "Submission date (latest first)",
   reference_asc: "Booking reference (ascending)",

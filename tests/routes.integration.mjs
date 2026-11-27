@@ -941,12 +941,20 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.doesNotMatch(parkingHtml, /Peak pending demand|occupancy by time|Calendar months/);
   assert.match(parkingHtml, /<a[^>]*bg-red-50[^>]*>/);
   assert.match(parkingHtml, /Change Capacity/);
+  assert.match(parkingHtml, /<dialog[^>]*><form[^>]*><h2[^>]*>Choose month and year<\/h2>.*?<button[^>]*type="submit"[^>]*>View Month<\/button>.*?<\/form><\/dialog>/s);
   assert.match(parkingHtml, /<dialog[^>]*>.*Capacity history and scheduled changes.*<\/dialog>/s);
   assert.match(parkingHtml, /Number Plate/);
   assert.match(parkingHtml, /ABC5678, WXY1234/);
   assert.match(parkingHtml, /aria-label="[^"]*1 scheduled check-ins, 1 scheduled check-outs"/);
-  assert.match(parkingHtml, /Upcoming high-demand dates/);
+  assert.doesNotMatch(parkingHtml, /Upcoming high-demand dates|Available spaces reflect confirmed reservations/);
+  assert.match(parkingHtml, /<details><summary[^>]*>Confirmed reservations occupying spaces/);
   assert.match(parkingHtml, new RegExp("/admin/bookings/" + managedBooking));
+  const futureParking = await get("/admin/parking?month=2029-02", "admin");
+  const futureParkingHtml = await futureParking.text();
+  assert.match(futureParkingHtml, /February 2029/);
+  assert.match(futureParkingHtml, /<input[^>]*name="month"[^>]*value="2029-02"/);
+  assert.match(futureParkingHtml, /<a[^>]*href="\/admin\/parking"[^>]*>This Month<\/a>/);
+  assert.equal(parkingRequests.at(-1), "2029-02-01");
   const driverParking = await get("/admin/parking?month=2026-11&day=2026-11-24", "driver");
   assert.doesNotMatch(await driverParking.text(), /Number Plate|WXY1234/);
 
@@ -1047,14 +1055,14 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const defaultDispatch = await (await get("/admin/dispatch", "admin")).text();
   assert.match(defaultDispatch, /<a[^>]*aria-current="page"[^>]*>Today<\/a>/);
   assert.match(defaultDispatch, /Tomorrow/);
-  assert.match(defaultDispatch, /filter=needs-staffing[^"]*"[^>]*>Needs staffing<\/a>/);
+  assert.match(defaultDispatch, /Custom Range<\/button><a[^>]*ml-auto[^>]*>Unassigned \(41\)<\/a><\/nav>/);
   assert.doesNotMatch(defaultDispatch, /Previous day|Next day|Apply filter|Advanced date range/);
   assert.equal(boardRequests.at(-1).p_from, boardRequests.at(-1).p_to);
   const boardCount = boardRequests.length;
   const queuePath = "/admin/dispatch?view=range&from=2033-01-03&to=2033-01-02&filter=needs-staffing";
   const allDates = await (await get(queuePath, "admin")).text();
   assert.match(allDates, /All dates/);
-  assert.match(allDates, /aria-current="page"[^>]*>Needs staffing<\/a>/);
+  assert.match(allDates, /aria-current="page"[^>]*>Unassigned \(41\)<\/a>/);
   assert.match(allDates, /Trips needing staffing \(41\)/);
   assert.match(allDates, /Unassigned/);
   assert.match(allDates, /filter=needs-staffing[^"]*page=2[^"]*"[^>]*>Next page/);
@@ -1064,7 +1072,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(nextQueue, /Understaffed/);
   assert.doesNotMatch(nextQueue, /Upcoming pickup fixture/);
   assert.equal(boardRequests.length, boardCount);
-  assert.deepEqual(staffingQueueRequests, [{ p_page: 1 }, { p_page: 2 }]);
+  assert.deepEqual(staffingQueueRequests, [{ p_page: 1 }, { p_page: 1 }, { p_page: 2 }]);
   const dispatch = await get(dispatchPath, "admin");
   assert.match(dispatch.headers.get("cache-control"), /private.*no-store/);
   const dispatchHtml = await dispatch.text();

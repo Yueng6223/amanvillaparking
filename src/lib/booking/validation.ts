@@ -3,8 +3,12 @@ import { bookingPhones } from "./phone.mjs";
 import { readTransferPreference } from "./transfer-policy.mjs";
 import type { TransferPreference } from "./transfers";
 export const maxSpaces = 10;
-export const departureOrigin = "AmanVilla Parking";
+export const parkingShuttleLocation = "AmanVilla Parking";
 export type Language = "en" | "ms";
+
+export function isBookingShuttleRoute(route: ShuttleRoute, direction: "departure" | "return") {
+  return route.is_active !== false && (direction === "departure" ? route.origin : route.destination).name === parkingShuttleLocation;
+}
 
 type ErrorCode = "customer" | "primaryPhone" | "secondaryPhone" | "duplicatePhone" | "parking" | "vehicles" | "departure" | "return" | "transfer" | "order" | "terms" | "invalid";
 type Shuttle = { routeId: string; origin: string; destination: string; estimatedEnd: string; pickup: string; passengers: number; suitcases: number; smallSuitcases: number; flight: string | null; notes: string | null; transferPreference?: TransferPreference };
@@ -72,8 +76,9 @@ function shuttle(form: FormData, direction: "departure" | "return", start: strin
   if (choice === "no") return null;
   const origin = text(form, direction + "Origin");
   const destination = text(form, direction + "Destination");
-  const route = routes.find(candidate => candidate.destination.id === destination
-    && (direction === "departure" ? candidate.origin.name === departureOrigin : candidate.origin.id === origin));
+  const route = routes.find(candidate => isBookingShuttleRoute(candidate, direction)
+    && (direction === "departure" ? candidate.destination.id === destination
+      : candidate.origin.id === origin && (!destination || candidate.destination.id === destination)));
   const preference = readTransferPreference(text(form, direction + "TransferPreference"), direction);
   if (route && !preference) {
     throw new InputError("transfer");

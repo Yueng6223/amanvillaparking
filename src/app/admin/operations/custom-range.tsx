@@ -4,9 +4,9 @@ import { useId, useState, type ReactNode } from "react";
 
 const input = "mt-1 block min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm";
 
-export function CustomRange({ children, selected, from, to, button, action = "/admin", navLabel = "Operations view",
+export function CustomRange({ children, endAction, selected, from, to, button, action = "/admin", navLabel = "Operations view",
   fields = { view: "custom" }, activeButton = button + " border-teal-700 bg-teal-50 text-teal-900" }: {
-  children: ReactNode; selected: boolean; from: string; to: string; button: string;
+  children: ReactNode; endAction?: ReactNode; selected: boolean; from: string; to: string; button: string;
   action?: string; navLabel?: string; fields?: Record<string, string>; activeButton?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -16,6 +16,7 @@ export function CustomRange({ children, selected, from, to, button, action = "/a
       {children}
       <button type="button" className={selected || open ? activeButton : button}
         aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>Custom Range</button>
+      {endAction}
     </nav>
     <div id={id} hidden={!open}>
       {open && <form method="get" action={action} className="flex flex-wrap items-end gap-2">

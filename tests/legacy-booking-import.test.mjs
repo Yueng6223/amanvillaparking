@@ -154,4 +154,43 @@ test("legacy batch writes atomically, preserves confirmed parking and prevents d
   assert.equal((await row("select public.admin_booking_payments($1) as p", [b.id])).p.total, "25.50");
   await db.exec("reset role; set role service_role");
   await assert.rejects(rollback(next.batch), /operationally modified/);
+
+  const history = read({
+    ...base, legacy_booking_id: "AVP-1003", checkin_at: "2026-11-26T08:00:00+08:00",
+    checkout_at: "2026-11-27T12:00:00+08:00", departure_route: "KLIA_T1",
+    departure_pickup_at: "2026-11-26T08:00:00+08:00", return_route: "KLIA_T2",
+    return_pickup_at: "2026-11-26T16:00:00+08:00",
+  }).bookings;
+  await apply(history, "c".repeat(64));
+  await db.exec("reset role; set role authenticated");
+  const listHistory = assignment => row(
+    "select public.admin_list_bookings('AVP-1003',null,null,null,null,null,$1,'checkin',1) as r", [assignment],
+  ).then(result => result.r.rows);
+  const [historicalBooking] = await listHistory("unassigned");
+  const getDetail = () => row("select public.admin_booking_detail($1) as d", [historicalBooking.id]).then(result => result.d);
+  const archive = id => row("select public.admin_review_legacy_booking($1,'historical',$2)",
+    [historicalBooking.id, JSON.stringify({ job: id })]);
+  const { jobs } = await getDetail();
+  await archive(jobs[0].id);
+  assert.equal((await getDetail()).staffing, "unassigned", "the remaining leg still needs review");
+
+  await db.exec("begin");
+  const { id: driver } = await row("select public.admin_save_driver(null,'Staffing fixture',null,'HIST01',true) as id");
+  const { id: vehicle } = await row("select public.admin_save_shuttle_vehicle(null,'Staffing van','HIST01','Van',8,5,true) as id");
+  await row("select public.admin_save_driver_shift($1,null,2,'00:00','24:00',null,null,true)", [driver]);
+  await row("select public.admin_review_legacy_booking($1,'shuttle',$2)", [historicalBooking.id,
+    JSON.stringify({ job: jobs[1].id, pickup: "2028-12-05T19:00:00+08:00", passengers: 4, large: 1, small: 0 })]);
+  const verified = (await getDetail()).jobs.find(job => job.id === jobs[1].id);
+  await row("select public.admin_save_dispatch($1,$2,$3,null)", [verified.id, verified.updated_at,
+    JSON.stringify([{ driver_id: driver, vehicle_id: vehicle }])]);
+  assert.equal((await getDetail()).staffing, "full");
+  assert.equal((await listHistory("full"))[0].legacy_booking_id, "AVP-1003");
+  await db.exec("rollback");
+
+  await archive(jobs[1].id);
+  const reviewed = await getDetail();
+  assert.equal(reviewed.staffing, "none");
+  assert.ok(reviewed.jobs.every(job => job.legacy_review_state === "historical" && job.assignments.length === 0));
+  assert.equal((await listHistory("none"))[0].legacy_booking_id, "AVP-1003");
+  assert.deepEqual(await listHistory("unassigned"), []);
 });

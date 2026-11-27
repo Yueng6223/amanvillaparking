@@ -1,9 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense, type ReactNode } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { weekStart } from "@/lib/operations/dates";
-import type { OperationsDashboard } from "@/lib/operations/model";
-import { HighDemand } from "./high-demand";
 import Link from "next/link";
 import { Badge, Card, PageHeader, Table } from "@/components/ui";
 import { requirePageRole } from "@/lib/auth/authorize";
@@ -151,17 +148,25 @@ function OccupancyCard({ summary, current }: { summary: DaySummary; current?: Se
   );
 }
 
-function BookingList({ title, bookings, plates }: { title: string; bookings: Reservation[]; plates?: Map<string, string> }) {
+function BookingList({ title, bookings, plates, collapsible = false }: {
+  title: string; bookings: Reservation[]; plates?: Map<string, string>; collapsible?: boolean;
+}) {
+  const label = <>{title} <span className="text-sm font-normal text-slate-500">({bookings.length})</span></>;
+  const content = bookings.length === 0 ? <p className="text-sm text-slate-600">No confirmed bookings in this list.</p> : (
+    <Table headers={["Booking", "Customer", ...(plates ? ["Number Plate"] : []), "Parking", "Spaces", "Check-in", "Check-out"]} rows={bookings.map(booking => [
+      <Link key="booking" href={bookingPath + "/" + booking.id} className="font-semibold text-teal-800 underline">{booking.reference ?? "View booking"}</Link>,
+      booking.customer ?? "—", ...(plates ? [plates.get(booking.id) || "—"] : []), parkingLabels[booking.parking_type], booking.spaces,
+      displayDate(booking.parking_start_at), displayDate(booking.parking_end_at),
+    ])} />
+  );
   return (
     <Card className="p-4 sm:p-5">
-      <h3 className="mb-2 font-semibold">{title} <span className="text-sm font-normal text-slate-500">({bookings.length})</span></h3>
-      {bookings.length === 0 ? <p className="text-sm text-slate-600">No confirmed bookings in this list.</p> : (
-        <Table headers={["Booking", "Customer", ...(plates ? ["Number Plate"] : []), "Parking", "Spaces", "Check-in", "Check-out"]} rows={bookings.map(booking => [
-          <Link key="booking" href={bookingPath + "/" + booking.id} className="font-semibold text-teal-800 underline">{booking.reference ?? "View booking"}</Link>,
-          booking.customer ?? "—", ...(plates ? [plates.get(booking.id) || "—"] : []), parkingLabels[booking.parking_type], booking.spaces,
-          displayDate(booking.parking_start_at), displayDate(booking.parking_end_at),
-        ])} />
-      )}
+      {collapsible ? (
+        <details>
+          <summary className="cursor-pointer rounded font-semibold focus-visible:outline-2 focus-visible:outline-teal-700">{label}</summary>
+          <div className="mt-2">{content}</div>
+        </details>
+      ) : <><h3 className="mb-2 font-semibold">{label}</h3>{content}</>}
     </Card>
   );
 }
@@ -198,11 +203,8 @@ async function ParkingPageContent({ searchParams }: { searchParams: Promise<Quer
   const now = new Date();
   const { month, day, today } = parkingSelection(typeof query.month === "string" ? query.month : "",
     typeof query.day === "string" ? query.day : "", now);
-  const [{ data, error }, demand, movements] = await Promise.all([
+  const [{ data, error }, movements] = await Promise.all([
     client.rpc("admin_parking_overview", { p_month: month + "-01", p_day: day }),
-    client.rpc("admin_operations_dashboard", {
-      p_from: today, p_to: today, p_week: weekStart(today), p_day: today, p_driver_start: null, p_driver_end: null,
-    }),
     monthlyMovements(client, month),
   ]);
   if (error || !data) {
@@ -234,15 +236,8 @@ async function ParkingPageContent({ searchParams }: { searchParams: Promise<Quer
             <CapacityHistory overview={overview} />
           </CalendarControls>
         } />
-        <section id="parking-demand" className="scroll-mt-6">
-          {demand.error ? <Card className="p-4"><p role="alert">Parking demand projections could not be loaded.</p></Card>
-            : <HighDemand rows={(demand.data as OperationsDashboard | null)?.high_demand ?? []} />}
-        </section>
         <section id="selected-day" className="scroll-mt-6 space-y-4">
-          <div>
-            <h2 className="text-lg font-semibold">{dayLabel(day)}</h2>
-            <p className="text-sm text-slate-600">Available spaces reflect confirmed reservations.</p>
-          </div>
+          <h2 className="text-lg font-semibold">{dayLabel(day)}</h2>
           <div className="grid gap-3 sm:grid-cols-2">
             {overview.calendar.filter(summary => summary.day === day).map(summary => (
               <OccupancyCard key={summary.parking_type} summary={summary} current={day === today ? overview.segments.find(segment =>
@@ -250,7 +245,7 @@ async function ParkingPageContent({ searchParams }: { searchParams: Promise<Quer
             ))}
           </div>
           {results.some(result => result.error) && <p role="alert" className="text-sm text-red-700">Some vehicle number plates could not be loaded.</p>}
-          <BookingList title="Confirmed reservations occupying spaces" bookings={occupying} plates={plates} />
+          <BookingList title="Confirmed reservations occupying spaces" bookings={occupying} plates={plates} collapsible />
           <BookingList title="Scheduled check-ins" bookings={checkIns} />
           <BookingList title="Scheduled check-outs" bookings={checkOuts} />
         </section>

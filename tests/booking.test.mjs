@@ -96,8 +96,13 @@ test("validates independent shuttle legs and ignores disabled shuttle fields", (
   assert.deepEqual(validateBooking(input, now, false, routes), { ok: false, error: "return" });
   input.delete("returnFlight");
   assert.equal(validateBooking(input, now, false, routes).booking.return.flight, null);
+  input.delete("returnDestination");
+  assert.equal(validateBooking(input, now, false, routes).booking.return.destination, "AmanVilla Parking");
+  const unrelatedRoute = { ...routes[2], id: "unrelated-return", destination: terminal };
   input.set("returnDestination", "t2");
-  assert.deepEqual(validateBooking(input, now, false, routes), { ok: false, error: "return" });
+  assert.deepEqual(validateBooking(input, now, false, [...routes, unrelatedRoute]), { ok: false, error: "return" });
+  input.delete("returnDestination");
+  assert.deepEqual(validateBooking(input, now, false, [unrelatedRoute]), { ok: false, error: "return" });
 });
 
 test("accepts an optional departure flight number", () => {

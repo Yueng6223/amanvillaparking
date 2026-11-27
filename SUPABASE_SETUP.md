@@ -43,6 +43,7 @@ Run the SQL files in filename order:
 29. `supabase/migrations/202611260029_scheduled_parking_pricing.sql`
 30. `supabase/migrations/202611260030_admin_invitation_resend.sql`
 31. `supabase/migrations/202611270031_legacy_booking_import.sql`
+32. `supabase/migrations/202611270032_exclude_historical_shuttle_staffing.sql`
 
 See [Legacy booking import](LEGACY_BOOKING_IMPORT.md) for the production dry run, approval, deployment, and reconciliation steps for the approved legacy dataset.
 

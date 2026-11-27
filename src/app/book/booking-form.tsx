@@ -13,7 +13,7 @@ import { Card } from "@/components/ui";
 import { copy } from "@/lib/booking/copy";
 import { bookingPhones } from "@/lib/booking/phone.mjs";
 import { submissionStorageKey } from "@/lib/booking/receipt";
-import { departureOrigin, maxSpaces, type Booking, type Language } from "@/lib/booking/validation";
+import { isBookingShuttleRoute, maxSpaces, parkingShuttleLocation, type Booking, type Language } from "@/lib/booking/validation";
 import type { ShuttleRoute } from "@/lib/booking/routes";
 import { reviewBooking, submitBooking } from "./actions";
 
@@ -41,16 +41,17 @@ function ShuttleFields({ direction, t, language, routes, onSelectionChange, pick
   spaces: number; price?: ShuttleQuote; suggestion?: Suggestion;
 }) {
   const [enabled, setEnabled] = useState(false);
-  const [origin, setOrigin] = useState("");
-  const [destination, setDestination] = useState("");
+  const [location, setLocation] = useState("");
   const [manualPickup, setManualPickup] = useState<string>();
   const [draft, setDraft] = useState<TransferDraft>({ preference: null, edits: {} });
   const fixedOrigin = direction === "departure";
-  const origins = [...new Map(routes.map(route => [route.origin.id, route.origin])).values()]
-    .sort((a, b) => a.name.localeCompare(b.name));
-  const destinations = routes.filter(route => fixedOrigin ? route.origin.name === departureOrigin : route.origin.id === origin)
-    .sort((a, b) => a.destination.name.localeCompare(b.destination.name));
-  const selected = destinations.find(route => route.destination.id === destination);
+  const selectableLocation = (route: ShuttleRoute) => fixedOrigin ? route.destination : route.origin;
+  const availableRoutes = routes.filter(route => isBookingShuttleRoute(route, direction));
+  const options = [...new Map(availableRoutes.map(route => {
+    const option = selectableLocation(route);
+    return [option.id, option];
+  })).values()].sort((a, b) => a.name.localeCompare(b.name));
+  const selected = availableRoutes.find(route => selectableLocation(route).id === location);
   const airport = direction === "departure" ? selected?.destination.is_airport : selected?.origin.is_airport;
   const transfer = transferCopy[language];
   function chooseShuttle(value: boolean) {
@@ -61,6 +62,16 @@ function ShuttleFields({ direction, t, language, routes, onSelectionChange, pick
     setDraft(updated);
     onSelectionChange({ route: selected, draft: updated, pickup: manualPickup });
   }
+  const fixedLocation = <input className={input + " read-only:bg-slate-50"} value={parkingShuttleLocation} readOnly />;
+  const locationSelect = <select className={input} name={fixedOrigin ? "departureDestination" : "returnOrigin"} value={location} required
+    onChange={event => {
+      const value = event.target.value;
+      setLocation(value);
+      onSelectionChange({ route: availableRoutes.find(route => selectableLocation(route).id === value), draft, pickup: manualPickup });
+    }}>
+    <option value="">{t.selectLocation}</option>
+    {options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+  </select>;
   return (
     <Section title={t[direction]}>
       <fieldset>
@@ -72,35 +83,15 @@ function ShuttleFields({ direction, t, language, routes, onSelectionChange, pick
       </fieldset>
       {enabled && <>
         <div className={grid}>
-          <Field label={t.origin}>
-            {fixedOrigin ? <input className={input + " read-only:bg-slate-50"} value={departureOrigin} readOnly /> :
-              <select className={input} name={direction + "Origin"} value={origin} required onChange={event => {
-                setOrigin(event.target.value);
-                setDestination("");
-                onSelectionChange({ route: undefined, draft, pickup: manualPickup });
-              }}>
-                <option value="">{t.selectLocation}</option>
-                {origins.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-              </select>}
-          </Field>
-          <Field label={t.destination}>
-            <select className={input} name={direction + "Destination"} value={destination} required
-              onChange={event => {
-                const value = event.target.value;
-                setDestination(value);
-                onSelectionChange({ route: destinations.find(route => route.destination.id === value), draft, pickup: manualPickup });
-              }}>
-              <option value="">{t.selectLocation}</option>
-              {destinations.map(({ destination }) => <option key={destination.id} value={destination.id}>{destination.name}</option>)}
-            </select>
-          </Field>
+          <Field label={t.origin}>{fixedOrigin ? fixedLocation : locationSelect}</Field>
+          <Field label={t.destination}>{fixedOrigin ? locationSelect : fixedLocation}</Field>
           <DateTimeFields value={manualPickup ?? pickup} onChange={value => {
             setManualPickup(value);
             onSelectionChange({ route: selected, draft, pickup: value });
           }} label={t.pickup} name={direction + "Pickup"} className={input} required
             dateLabel={t.dateLabel} timeLabel={t.timeLabel} timePlaceholder={t.selectTime} />
         </div>
-        {!(fixedOrigin ? destinations.length : routes.length) && <p role="status" className="text-sm text-slate-600">{t.noRoutes}</p>}
+        {!availableRoutes.length && <p role="status" className="text-sm text-slate-600">{t.noRoutes}</p>}
         <ShuttleTransferFields direction={direction} airport={airport} draft={draft} change={changeTransfer}
           parkingSpaces={spaces} language={language} input={input} prefix={direction} />
         {price && <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm">

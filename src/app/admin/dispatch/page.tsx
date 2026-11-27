@@ -162,9 +162,13 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
 
   const [board, selectedTrip, planning] = await Promise.all([
     (async () => {
-      const queue = staffingQueue ? await readStaffingQueue(client, requestedPage) : null;
-      const jobs = staffingQueue ? queue?.jobs ?? null : from <= to ? await readDispatchBoard(client, from, to) : null;
-      return { jobs, queue, ...(await readTripReports(client, jobs ?? [])) };
+      const [staffing, dateJobs] = await Promise.all([
+        readStaffingQueue(client, staffingQueue ? requestedPage : 1),
+        !staffingQueue && from <= to ? readDispatchBoard(client, from, to) : null,
+      ]);
+      const queue = staffingQueue ? staffing : null;
+      const jobs = staffingQueue ? queue?.jobs ?? null : dateJobs;
+      return { jobs, queue, staffingTotal: staffing?.total, ...(await readTripReports(client, jobs ?? [])) };
     })(),
     selected ? client.rpc("admin_dispatch_job", { p_job: selected }).then(async record => {
       const job = record.error ? null : record.data as DispatchJob | null;
@@ -174,7 +178,7 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
       p_from: week, p_to: addDays(week, 6), p_week: week, p_day: week, p_driver_start: null, p_driver_end: null,
     }))),
   ]);
-  const { jobs, queue, reports, failed } = board;
+  const { jobs, queue, staffingTotal, reports, failed } = board;
   const { job, initial } = selectedTrip ?? { job: null, initial: null };
 
   const weekly = Object.fromEntries(planning.flatMap((result, index) =>
@@ -228,18 +232,18 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
       <div className="space-y-5">
         <Card className="space-y-3 p-3 sm:p-4">
           <CustomRange key={view + ":" + from + ":" + to + ":" + filter} selected={!staffingQueue && view === "range"} from={from} to={to}
-            button={navButton} activeButton={selectedButton} action={path} navLabel="Dispatch views" fields={{ view: "range", filter: dateFilter }}>
+            button={navButton} activeButton={selectedButton} action={path} navLabel="Dispatch views" fields={{ view: "range", filter: dateFilter }}
+            endAction={<Link href={href({ filter: "needs-staffing" })} prefetch={false} aria-current={staffingQueue ? "page" : undefined}
+              className={"ml-auto " + (staffingQueue ? selectedButton : navButton)}>
+              {"Unassigned" + (staffingTotal === undefined ? "" : " (" + staffingTotal + ")")}
+            </Link>}>
             {presets.map(item => <Link key={item.label} href={item.href} prefetch={false}
               aria-current={!staffingQueue && item.selected ? "page" : undefined} className={!staffingQueue && item.selected ? selectedButton : navButton}>{item.label}</Link>)}
           </CustomRange>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-3">
-              <p className="text-sm font-semibold text-slate-800">
-                {staffingQueue ? "All dates" : dayLabel(from) + (to !== from ? " to " + dayLabel(to) : "")}
-              </p>
-              <Link href={href({ filter: "needs-staffing" })} prefetch={false} aria-current={staffingQueue ? "page" : undefined}
-                className={staffingQueue ? selectedButton : navButton}>Needs staffing</Link>
-            </div>
+            <p className="text-sm font-semibold text-slate-800">
+              {staffingQueue ? "All dates" : dayLabel(from) + (to !== from ? " to " + dayLabel(to) : "")}
+            </p>
             {!staffingQueue && view === "week" && <nav aria-label="Dispatch weeks" className="flex flex-wrap gap-2">
               {isCalendarDate(previous) && <Link className={navButton} href={href({ from: previous })} prefetch={false}>
                 <ChevronLeft className="size-4" aria-hidden="true" />Previous week
