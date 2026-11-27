@@ -94,6 +94,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   let driverProgress = "assigned";
   const driverUpdates = [];
   const bookingRequests = [];
+  const notificationRequests = [];
   const shuttleQuotes = [];
   const bookingQuotes = [];
   const adminBookingRequests = [];
@@ -370,7 +371,10 @@ test("production routes enforce authorization and private caching", { timeout: 3
       response.end(JSON.stringify(paymentRecord.id));
     } else if (request.url.startsWith("/rest/v1/bookings?") && role === "admin") {
       const params = new URL(request.url, "http://localhost").searchParams;
-      if (params.get("status") === "eq.confirmed") {
+      if (params.get("select") === "id,reference,created_at") {
+        notificationRequests.push(params);
+        response.end(JSON.stringify([{ id: managedBooking, reference: managedRecord.reference, created_at: managedRecord.created_at }]));
+      } else if (params.get("status") === "eq.confirmed") {
         response.end(JSON.stringify([
           { parking_start_at: "2026-11-24T02:00:00Z", parking_end_at: "2026-11-30T16:00:00Z" },
           { parking_start_at: "2026-11-23T02:00:00Z", parking_end_at: "2026-11-23T16:00:00Z" },
@@ -570,6 +574,25 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(anonymous.headers.get("cache-control"), /no-store/);
   assert.equal((await get("/api/driver/jobs", "admin")).status, 403);
 
+  const notifications = "/api/admin/bookings/notifications";
+  assert.equal((await get(notifications)).status, 401);
+  for (const role of ["driver", "former"]) assert.equal((await get(notifications, role)).status, 403);
+  assert.equal((await get(notifications + "?since=invalid", "admin")).status, 400);
+  const baseline = await get(notifications, "admin");
+  assert.equal(baseline.status, 200);
+  assert.match(baseline.headers.get("cache-control"), /private.*no-store/);
+  const { checkedAt, bookings: oldBookings } = await baseline.json();
+  assert.deepEqual(oldBookings, []);
+  assert.equal(notificationRequests.length, 0);
+  const since = encodeURIComponent(checkedAt);
+  const feedResponse = await get(notifications + "?since=" + since, "admin");
+  assert.equal(feedResponse.status, 200);
+  const feed = await feedResponse.json();
+  assert.deepEqual(feed.bookings, [{ id: managedBooking, reference: managedRecord.reference, created_at: managedRecord.created_at }]);
+  assert.equal(notificationRequests.length, 1);
+  assert.equal(notificationRequests[0].get("submission_key"), "not.is.null");
+  assert.deepEqual(notificationRequests[0].getAll("created_at"), ["gt." + checkedAt, "lte." + feed.checkedAt]);
+
   const driverApi = await get("/api/driver/jobs", "driver");
   assert.equal(driverApi.status, 200);
   assert.match(driverApi.headers.get("cache-control"), /private.*no-store/);
@@ -585,6 +608,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.doesNotMatch(dashboardHtml, /No assigned trips in this view|Missing fixture RPC/);
   jobsAvailable = true;
   const portalHtml = await (await get("/driver", "driver")).text();
+  assert.doesNotMatch(portalHtml, /Enable sound/);
   for (const value of ["Driver portal", "Next 7 days", "Start trip", "Partner Driver Fixture", "https://wa.me/60123456789", "Report a problem or delay"]) {
     assert.ok(portalHtml.includes(value), "Driver portal is missing: " + value);
   }
@@ -673,6 +697,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const operations = await get(operationsPath, "admin");
   assert.match(operations.headers.get("cache-control"), /private.*no-store/);
   const operationsHtml = await operations.text();
+  assert.match(operationsHtml, /Enable sound/);
   assert.match(operationsHtml, /<a[^>]*href="\/book"[^>]*>New booking<\/a>/);
   assert.match(operationsHtml, /Back to Today/);
   assert.doesNotMatch(operationsHtml, /Fewest spaces available during each day|>All dates<|>Selected day</);
