@@ -197,6 +197,11 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   await rows("update public.shuttle_routes set buffer_minutes=30 where id=$1", [erl]);
   const proposed = await readDispatch();
   assert.equal(minutes(proposed.dispatch_start, proposed.dispatch_end), 45);
+  const [{ job: core }] = await rows("select public.admin_dispatch_job_core($1) as job", [erlJob.id]);
+  assert.equal(core.dispatch_start, proposed.dispatch_start);
+  assert.equal(core.dispatch_end, proposed.dispatch_end);
+  assert.equal(core.legacy_review_state, null);
+  assert.equal(Object.hasOwn(core, "vehicle_plan"), false);
   const saveErl = (version, vehicle) => rows("select public.admin_save_dispatch($1,$2,$3,null)", [erlJob.id, version,
     JSON.stringify([{ vehicle_id: vehicle, driver_id: null }])]);
   await rows("select public.admin_save_resource_block('vehicle',$1,null,'2049-02-11 10:25+08','2049-02-11 10:35+08','Maintenance',false)", [fleet.A]);

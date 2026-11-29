@@ -4,16 +4,16 @@ import { revalidatePath } from "next/cache";
 import { checkAccess } from "@/lib/auth/authorize";
 import { formText, isUuid } from "@/lib/admin-bookings/input";
 import { dispatchAvailability } from "@/lib/dispatch/availability";
+import { readDispatchJob } from "@/lib/dispatch/job";
 import { resourceIssues, type ResourceIssue } from "@/lib/resources/model";
-import type { Availability, DispatchJob } from "@/lib/dispatch/model";
+import type { Availability } from "@/lib/dispatch/model";
 
 export async function checkDispatch(id: string, version: string): Promise<{ result?: Availability; error?: string }> {
   const { status, client } = await checkAccess("admin");
   if (status !== 200) return { error: "Active admin access is required." };
   if (!isUuid(id) || !version) return { error: "Invalid shuttle job." };
-  const record = await client.rpc("admin_dispatch_job", { p_job: id });
-  if (record.error || !record.data) return { error: "Availability could not be loaded. Try again." };
-  const job = record.data as DispatchJob;
+  const { job } = await readDispatchJob(client, id);
+  if (!job) return { error: "Availability could not be loaded. Try again." };
   if (!job.editable) return { error: "This job can no longer be scheduled." };
   if (job.version !== version) return { error: "This job changed. Reload it before checking availability." };
   return dispatchAvailability(client, job);

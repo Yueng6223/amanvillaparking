@@ -70,6 +70,7 @@ const unconfiguredDispatchTrip = {
 const unverifiedDispatchTrip = {
   ...unconfiguredDispatchTrip, id: "00000000-0000-4000-8000-000000000557", small_suitcases: null,
 };
+const slowPlanTrip = { ...dispatchTrip, id: "00000000-0000-4000-8000-000000000559", reference: "AV-TEST-SLOW-PLAN" };
 const understaffedDispatchTrip = {
   ...upcomingDispatchTrip, id: "00000000-0000-4000-8000-000000000556", pickup_location: "Partially staffed pickup fixture",
   requested_pickup_at: "2045-06-01T01:00:00Z", fully_staffed: false,
@@ -317,11 +318,20 @@ test("production routes enforce authorization and private caching", { timeout: 3
     } else if (request.url.startsWith("/rest/v1/shuttle_issues?") && role === "admin") {
       response.end(JSON.stringify([{ assignment_id: assignedPair.id, kind: "delay",
         description: "Driver reported congestion at pickup", created_at: "2033-01-03T15:00:00Z" }]));
-    } else if (request.url === "/rest/v1/rpc/admin_dispatch_job" && role === "admin") {
+    } else if (["/rest/v1/rpc/admin_dispatch_job", "/rest/v1/rpc/admin_dispatch_job_core"].includes(request.url) && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const { p_job: id } = JSON.parse(Buffer.concat(chunks).toString());
-      response.end(JSON.stringify([unconfiguredDispatchTrip, unverifiedDispatchTrip, upcomingDispatchTrip].find(job => job.id === id) ?? {
+      if (id === slowPlanTrip.id && request.url.endsWith("/admin_dispatch_job")) {
+        response.statusCode = 500;
+        response.end(JSON.stringify({ code: "57014", message: "statement timeout" }));
+        return;
+      }
+      if (id === unverifiedDispatchTrip.id) {
+        response.end(JSON.stringify({ ...unverifiedDispatchTrip, legacy_review_state: "unverified" }));
+        return;
+      }
+      response.end(JSON.stringify([unconfiguredDispatchTrip, upcomingDispatchTrip, slowPlanTrip].find(job => job.id === id) ?? {
         ...dispatchTrip, vehicle_plan: [{ id: fleetVehicle.id, name: fleetVehicle.name, profile: dispatchProfile.name,
           profileId: dispatchProfile.id, passengers: 4, large: 2, small: 0 }],
       }));
@@ -1130,6 +1140,8 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.equal(dispatchResourceRequests.length, beforeUnconfigured);
   const existing = await (await get("/admin/dispatch?job=" + upcomingDispatchTrip.id, "admin")).text();
   assert.match(existing, new RegExp(`<option[^>]*value="${fleetDriver.id}" selected=""`));
+  const slowPlan = await (await get("/admin/dispatch?job=" + slowPlanTrip.id, "admin")).text();
+  assert.match(slowPlan, /<dialog[^>]*id="dispatch-editor"[^>]*>.*?AV-TEST-SLOW-PLAN.*?Refresh availability/s);
 
   async function sendDispatchAction(name, args, role, requestPath = dispatchPath) {
     const [action] = Object.entries(references.node).find(([, record]) => record.exportedName === name);
@@ -1139,6 +1151,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
     })).text();
   }
   assert.match(await sendDispatchAction("checkDispatch", [dispatchTrip.id, dispatchTrip.version], "admin"), /"choices":\[\{"id":"00000000-0000-4000-8000-000000000442"/);
+  assert.match(await sendDispatchAction("checkDispatch", [slowPlanTrip.id, slowPlanTrip.version], "admin"), /"choices":\[\{"id":"00000000-0000-4000-8000-000000000442"/);
   assert.doesNotMatch(dispatchHtml, /name="(?:start|end)"/);
   assert.equal(dispatchResourceRequests.at(-1).p_start, dispatchTrip.dispatch_start);
   assert.equal(dispatchResourceRequests.at(-1).p_end, dispatchTrip.dispatch_end);

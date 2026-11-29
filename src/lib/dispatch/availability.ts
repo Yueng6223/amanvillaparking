@@ -22,7 +22,7 @@ export async function dispatchAvailability(client: SupabaseClient, job: Dispatch
     return { error: dispatchConfigurationWarning(job) ?? undefined };
   }
   const interval = { start: job.dispatch_start, end: job.dispatch_end };
-  const resources = await readDispatchResources(client, interval, { excludeJobId: job.id });
+  const resources = await readDispatchResources(client, interval, { excludeJobId: job.id, signal: AbortSignal.timeout(5000) });
   if (!resources) return { error: "Availability could not be loaded. Try again." };
   const vehicles = resources.vehicles.filter(item => !item.issue).flatMap(vehicle => vehicle.profiles
     ? vehicle.profiles.filter(profile => profile.is_active).map(profile => ({

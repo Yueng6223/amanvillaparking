@@ -6,6 +6,7 @@ import { Card, PageHeader } from "@/components/ui";
 import { isUuid } from "@/lib/admin-bookings/input";
 import { requirePageRole } from "@/lib/auth/authorize";
 import { dispatchAvailability } from "@/lib/dispatch/availability";
+import { readDispatchJob, readDispatchPlan } from "@/lib/dispatch/job";
 import { isOpenTrip, readDispatchBoard, readStaffingQueue, readTripReports, tripNeedsAttention } from "@/lib/dispatch/board";
 import { dispatchFilters, type DispatchJob } from "@/lib/dispatch/model";
 import { addDays, weekStart } from "@/lib/operations/dates";
@@ -15,6 +16,7 @@ import { CustomRange } from "../operations/custom-range";
 import { AssignmentToast } from "./assignment-toast";
 import { DriverTimeline } from "./driver-timeline";
 import { DispatchEditor } from "./editor";
+import { DispatchJobFeedback } from "./job-feedback";
 import { TripList } from "./trip-list";
 
 export const metadata: Metadata = { title: "Shuttle Dispatch | AmanVilla Parking" };
@@ -71,6 +73,18 @@ function WeekOverview({ from, reports, href }: {
   </Card>;
 }
 
+async function SelectedTrip({ client, id, closeHref, savedHref }: {
+  client: Awaited<ReturnType<typeof requirePageRole>>; id: string; closeHref: string; savedHref: string;
+}) {
+  const { job, canLoadPlan } = await readDispatchJob(client, id);
+  if (!job) return <DispatchJobFeedback closeHref={closeHref} failed />;
+  const [details, initial] = await Promise.all([
+    canLoadPlan && job.editable ? readDispatchPlan(client, job) : job,
+    job.editable ? dispatchAvailability(client, job) : {},
+  ]);
+  return <DispatchEditor key={id} job={details} initial={initial} closeHref={closeHref} savedHref={savedHref} />;
+}
+
 async function DispatchPageContent({ searchParams }: { searchParams: Promise<Query> }) {
   const client = await requirePageRole("admin");
   const query = await searchParams;
@@ -96,7 +110,7 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
   const week = weekStart(from);
   const weeks = view === "week" && weekStart(to) !== week ? [week, weekStart(to)] : [week];
 
-  const [board, selectedTrip, planning] = await Promise.all([
+  const [board, planning] = await Promise.all([
     (async () => {
       const [staffing, dateJobs] = await Promise.all([
         readStaffingQueue(client, staffingQueue ? requestedPage : 1),
@@ -106,22 +120,11 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
       const jobs = staffingQueue ? queue?.jobs ?? null : dateJobs;
       return { jobs, queue, staffingTotal: staffing?.total, ...(await readTripReports(client, jobs ?? [])) };
     })(),
-    selected ? (async () => {
-      const [record, review] = await Promise.all([
-        client.rpc("admin_dispatch_job", { p_job: selected }),
-        client.from("shuttle_jobs").select("legacy_review_state").eq("id", selected).maybeSingle(),
-      ]);
-      if (record.error || !record.data) return null;
-      const job = { ...record.data, legacy_review_state: review.data?.legacy_review_state } as DispatchJob;
-      const initial = job.editable ? await dispatchAvailability(client, job) : {};
-      return { job, initial };
-    })() : null,
     Promise.all((staffingQueue ? [] : weeks).map(week => client.rpc("admin_operations_dashboard", {
       p_from: week, p_to: addDays(week, 6), p_week: week, p_day: week, p_driver_start: null, p_driver_end: null,
     }))),
   ]);
   const { jobs, queue, staffingTotal, reports, failed } = board;
-  const { job, initial } = selectedTrip ?? { job: null, initial: null };
 
   const weekly = Object.fromEntries(planning.flatMap((result, index) =>
     result.data && !result.error ? [[weeks[index], result.data as OperationsDashboard]] : []));
@@ -143,6 +146,7 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
   }
   // Preserve the requested page even when a save shrinks the outstanding queue.
   const selectedPage = requestedPage > 1 ? String(requestedPage) : "";
+  const closeHref = href({ page: selectedPage });
   const jobHref = (id: string) => href({ job: id, page: selectedPage });
   const previous = addDays(from, -7);
   const next = addDays(from, 7);
@@ -201,8 +205,6 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
           {view === "week" && <WeekOverview from={from} reports={weekly} href={day => href({ view: "day", from: day })} />}
         </section>}
 
-        {selected && !job && <p role="alert">This shuttle job could not be loaded.</p>}
-
         {!staffingQueue && from > to ? <p className="text-sm text-red-800" role="alert">Choose an end date on or after the start date.</p>
           : !jobs ? <p className="text-sm text-red-800" role="alert">Dispatch jobs could not be loaded. Refresh to try again.</p> : <>
           <section aria-labelledby="dispatch-attention" className="space-y-2">
@@ -218,7 +220,7 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
             <h2 id="dispatch-upcoming" className="text-lg font-semibold">Upcoming trips</h2>
             <TripList jobs={upcomingRows} reports={reports} now={now} jobHref={jobHref}
               empty={lastPage > 1 ? "No upcoming trips on this page." : "No upcoming trips."} />
-            {!!closedRows.length && <details className="space-y-2" open={closedRows.some(row => row.id === job?.id) || undefined}>
+            {!!closedRows.length && <details className="space-y-2" open={closedRows.some(row => row.id === selected) || undefined}>
               <summary className="w-fit cursor-pointer text-sm font-medium text-teal-800 underline">Completed and cancelled trips ({closedRows.length})</summary>
               <TripList jobs={closedRows} reports={reports} now={now} jobHref={jobHref} empty="" />
             </details>}
@@ -236,8 +238,9 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
             : <p role="alert" className="text-sm text-slate-600">Driver schedule could not be loaded.</p>}
         </details>}
       </div>
-      {job && initial && <DispatchEditor key={job.id} job={job} initial={initial}
-        closeHref={href({ page: selectedPage })} savedHref={href({ page: selectedPage, notice: "assignment-saved" })} />}
+      {selected && <Suspense key={selected} fallback={<DispatchJobFeedback closeHref={closeHref} />}>
+        <SelectedTrip client={client} id={selected} closeHref={closeHref} savedHref={href({ page: selectedPage, notice: "assignment-saved" })} />
+      </Suspense>}
     </>
   );
 }

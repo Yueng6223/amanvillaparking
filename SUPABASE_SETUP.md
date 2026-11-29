@@ -45,6 +45,7 @@ Run the SQL files in filename order:
 31. `supabase/migrations/202611270031_legacy_booking_import.sql`
 32. `supabase/migrations/202611270032_exclude_historical_shuttle_staffing.sql`
 33. `supabase/migrations/202611290033_use_current_route_timing_for_dispatch.sql`
+34. `supabase/migrations/202611290034_load_dispatch_job_without_vehicle_planning.sql`
 
 See [Legacy booking import](LEGACY_BOOKING_IMPORT.md) for the production dry run, approval, deployment, and reconciliation steps for the approved legacy dataset.
 
