@@ -4,14 +4,13 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { Card } from "@/components/ui";
 import { copy } from "@/lib/booking/copy";
-import { receiptCookie } from "@/lib/booking/receipt";
+import { isBookingReceiptReference, receiptCookie } from "@/lib/booking/receipt";
 import { ClearSubmission } from "./clear-submission";
 
 async function Confirmation() {
   const receipt = (await cookies()).get(receiptCookie)?.value;
-  const match = /^(en|ms):(AV-\d{4}-\d{6,})$/.exec(receipt ?? "");
-  if (!match) redirect("/book");
-  const language = match[1] === "ms" ? "ms" : "en";
+  const [language, reference, extra] = (receipt ?? "").split(":");
+  if ((language !== "en" && language !== "ms") || !reference || extra !== undefined || !isBookingReceiptReference(reference)) redirect("/book");
   const t = copy[language];
   return (
     <Card className="space-y-4 p-6 sm:p-8">
@@ -19,7 +18,7 @@ async function Confirmation() {
         <ClearSubmission />
         <p className="w-fit rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-950">{t.pending}</p>
         <h1 className="text-2xl font-semibold">{t.received}</h1>
-        <p className="text-sm">{t.reference} <strong className="ml-2 text-lg tabular-nums">{match[2]}</strong></p>
+        <p className="text-sm">{t.reference} <strong className="ml-2 text-lg tabular-nums">{reference}</strong></p>
         <p>{t.next}</p>
         <Link href="/book" className="inline-block font-medium text-teal-800 underline">{t.another}</Link>
       </div>

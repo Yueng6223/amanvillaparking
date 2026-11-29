@@ -100,6 +100,7 @@ function TripCard({ job, refresh, language }: { job: DriverJob; refresh: () => P
         <Badge tone={job.state === "completed" ? "teal" : "blue"}>{t.progress[job.progress]}</Badge>
       </div>
       <p className="text-sm text-slate-600">{t.end} {dateTimeLabel(job.expected_end_at, language)}</p>
+      {job.booking_reference && <p className="text-sm text-slate-600">{t.bookingReference} <span className="font-medium tabular-nums">{job.booking_reference}</span></p>}
       {job.overdue && <p className="text-sm font-medium text-amber-900">{t.overdue}</p>}
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
         <div><dt className="font-semibold">{t.pickup}</dt><dd>{job.pickup_location ?? "—"}</dd></div>

@@ -46,8 +46,11 @@ Run the SQL files in filename order:
 32. `supabase/migrations/202611270032_exclude_historical_shuttle_staffing.sql`
 33. `supabase/migrations/202611290033_use_current_route_timing_for_dispatch.sql`
 34. `supabase/migrations/202611290034_load_dispatch_job_without_vehicle_planning.sql`
+35. `supabase/migrations/202611290035_sequential_booking_references.sql`
 
 See [Legacy booking import](LEGACY_BOOKING_IMPORT.md) for the production dry run, approval, deployment, and reconciliation steps for the approved legacy dataset.
+
+See [Booking reference rollout](BOOKING_REFERENCE_ROLLOUT.md) before applying migration 035 to existing bookings.
 
 You can run each file in the Supabase SQL Editor. Confirm there are no red errors. Do not mark it complete until every statement reports success.
 

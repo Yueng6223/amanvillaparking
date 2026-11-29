@@ -180,7 +180,7 @@ async function OperationsPage({ searchParams }: { searchParams: Promise<Query> }
             <h2 id="ops-planner" className="text-lg font-semibold">Operations Planner</h2>
             <Link href={dispatchLink(from, to)} prefetch={false} className="text-sm font-medium text-teal-800 underline">Open dispatch board</Link>
           </div>
-          {dates.length > 1 ? <RangePlanner dates={dates} reports={reports} today={today} /> : <DailyOperations day={dates[0]} data={report} />}
+          {dates.length > 1 ? <RangePlanner dates={dates} reports={reports} today={today} /> : <DailyOperations day={dates[0]} data={report} client={client} />}
         </section>
       </>}
     </div>

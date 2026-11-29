@@ -100,8 +100,7 @@ async function BookingResults({ searchParams }: { searchParams: Promise<Query> }
               "Spaces", "Payment", "Booking status", "Shuttle staffing",
             ]}
               rows={data.rows.map(booking => [
-                <div key="ref"><Link href={basePath + "/" + booking.id} className="font-semibold text-teal-800 underline">{booking.reference ?? "View booking"}</Link>
-                  {booking.legacy_booking_id && <p className="text-xs text-slate-600">{booking.legacy_booking_id}</p>}</div>,
+                <Link key="ref" href={basePath + "/" + booking.id} className="font-semibold text-teal-800 underline">{booking.reference ?? "View booking"}</Link>,
                 <div key="customer"><p>{booking.customer_name ?? "Unknown customer"}</p><p className="text-xs text-slate-500">{booking.customer_phone}</p></div>,
                 displayDate(booking.parking_start_at), displayDate(booking.parking_end_at),
                 <div key="spaces">{booking.spaces} {booking.parking_type && <p className="text-xs text-slate-500">{parkingLabels[booking.parking_type]}</p>}</div>,

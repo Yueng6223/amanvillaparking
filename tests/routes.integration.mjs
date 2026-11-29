@@ -16,7 +16,7 @@ const profiles = {
 
 const managedBooking = "126597e9-7a4e-47d7-9dc1-d50aa57f9fa0";
 const managedRecord = {
-  id: managedBooking, reference: "AV-2611-001234", customer_name: "Admin-only booking fixture",
+  id: managedBooking, reference: "AVP-001234", legacy_booking_id: "AVP-1234", customer_name: "Admin-only booking fixture",
   customer_phone: "+60123456789", status: "pending_confirmation", created_at: "2026-11-22T02:00:00Z",
   updated_at: "2026-11-22T02:00:00Z", parking_start_at: "2026-11-24T02:00:00Z",
   parking_end_at: "2026-11-25T02:00:00Z", parking_type: "covered", spaces: 1, payment_status: "pending", staffing: "none",
@@ -36,7 +36,7 @@ const routeFixture = {
 };
 const reverseRoute = { ...routeFixture, id: "00000000-0000-4000-8000-000000000453", origin: routeFixture.destination,
   destination: routeFixture.origin, estimated_duration_minutes: 30, fare_myr: 0, is_active: false };
-const driverTrip = { id: "assigned", assignment_id: "00000000-0000-4000-8000-000000000560", state: "active", progress: "assigned",
+const driverTrip = { id: "assigned", assignment_id: "00000000-0000-4000-8000-000000000560", state: "active", progress: "assigned", booking_reference: managedRecord.reference,
   scheduled_pickup_at: "2033-01-03T23:00:00+08:00", expected_end_at: "2033-01-04T02:00:00+08:00",
   pickup_location: "Driver portal lobby", destination: "KLIA Terminal 2", customer_name: "Private rider", customer_phone: "+60123456789",
   customer_secondary_phone: "+6581234567",
@@ -128,6 +128,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const staffingQueueRequests = [];
   const dispatchResourceRequests = [];
   const operationsRequests = [];
+  const plannerAssignmentRequests = [];
   const parkingRequests = [];
   const quote = { type: "covered", days: 2, spaces: 1, currency: "MYR", daily: "10.05", parking: "20.10",
     discountId: null, minDays: null, maxDays: null, percentage: "0", discount: "0.00",
@@ -141,7 +142,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
       for await (const chunk of request) chunks.push(chunk);
       bookingRequests.push(JSON.parse(Buffer.concat(chunks).toString()));
       response.end(JSON.stringify(request.url.endsWith("check_guest_parking")
-        ? { status: "ok", available: true } : { status: "ok", reference: "AV-2611-001234" }));
+        ? { status: "ok", available: true } : { status: "ok", reference: managedRecord.reference }));
     } else if (request.url === "/rest/v1/rpc/preview_booking_quote") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -354,7 +355,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
       }];
       response.end(JSON.stringify({ total: 26, rows }));
     } else if (request.url === "/rest/v1/rpc/admin_booking_detail" && role === "admin") {
-      response.end(JSON.stringify({ booking: { ...managedRecord, notes: "Arrange a hotel drop-off.\nFive passengers." },
+      response.end(JSON.stringify({ booking: { ...managedRecord, legacy_booking_id: null, notes: "Arrange a hotel drop-off.\nFive passengers." },
         staffing: "none", vehicles: [], jobs: [], history: [] }));
     } else if (request.url === "/rest/v1/rpc/admin_save_booking" && role === "admin") {
       const chunks = [];
@@ -368,6 +369,14 @@ test("production routes enforce authorization and private caching", { timeout: 3
       response.end(JSON.stringify({ total: 1, records: [paymentRecord] }));
     } else if (request.url === "/rest/v1/rpc/admin_vehicle_commitment_alerts" && role === "admin") {
       response.end(JSON.stringify([{ job_id: dispatchTrip.id, reference: dispatchTrip.reference }]));
+    } else if (request.url.startsWith("/rest/v1/shuttle_assignments?") && role === "admin") {
+      plannerAssignmentRequests.push(new URL(request.url, "http://localhost").searchParams);
+      response.end(JSON.stringify([
+        { id: assignedPair.id, job_id: dispatchTrip.id, driver: { full_name: "Planner driver fixture" },
+          vehicle: { name: "Planner shuttle fixture", registration_number: "VAN123" } },
+        { id: "vehicle-only", job_id: dispatchTrip.id, driver: null,
+          vehicle: { name: "Reserved shuttle fixture", registration_number: "VAN456" } },
+      ]));
     } else if (request.url === "/rest/v1/rpc/admin_operations_dashboard" && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -549,9 +558,11 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const cookie = submitted.headers.getSetCookie().find(value => value.startsWith("amanvilla-booking-receipt="));
   const receipt = await fetch(origin + "/book/confirmation", { headers: { cookie: cookie.split(";")[0] } });
   assert.match(receipt.headers.get("cache-control"), /private.*no-store/);
-  assert.match(await receipt.text(), /Menunggu Semakan.*AV-2611-001234/s);
-  const otherVisitor = await get("/book/confirmation?reference=AV-2611-001234");
-  assert.doesNotMatch(await otherVisitor.text(), /<strong[^>]*>AV-2611-001234<\/strong>/);
+  assert.match(await receipt.text(), /Menunggu Semakan.*AVP-001234/s);
+  const oldReceipt = await fetch(origin + "/book/confirmation", { headers: { cookie: "amanvilla-booking-receipt=en%3AAV-2611-001234" } });
+  assert.match(await oldReceipt.text(), /<strong[^>]*>AV-2611-001234<\/strong>/);
+  const otherVisitor = await get("/book/confirmation?reference=AVP-001234");
+  assert.doesNotMatch(await otherVisitor.text(), /<strong[^>]*>AVP-001234<\/strong>/);
   for (const [name, value] of Object.entries({ departure: "yes", departureDestination: routeFixture.destination,
     departurePickupDate: startDate, departurePickupTime: "09:30",
     departurePassengers: "6", departureSuitcases: "5", departureSmallSuitcases: "3", departureRequiredVehicles: "0", departureFare: "0.01",
@@ -630,6 +641,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.doesNotMatch(dashboardHtml, /No assigned trips in this view|Missing fixture RPC/);
   jobsAvailable = true;
   const portalHtml = await (await get("/driver", "driver")).text();
+  assert.match(portalHtml, /Booking reference.*?AVP-001234/s);
   assert.doesNotMatch(portalHtml, /Enable sound/);
   for (const value of ["Driver portal", "Next 7 days", "Start trip", "Partner Driver Fixture", "https://wa.me/60123456789", "Report a problem or delay"]) {
     assert.ok(portalHtml.includes(value), "Driver portal is missing: " + value);
@@ -708,6 +720,9 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(adminDashboardHtml, /<a[^>]*aria-current="page"[^>]*>Today<\/a>/);
   assert.match(adminDashboardHtml, /<a[^>]*class="[^"]*bg-teal-800[^"]*"[^>]*>Today<\/a>/);
   assert.match(adminDashboardHtml, /As of .* MYT/);
+  assert.match(adminDashboardHtml.replaceAll("<!-- -->", ""), /Planner airport fixture.*?Planner driver fixture.*?Planner shuttle fixture \(VAN123\).*?Reserved shuttle fixture \(VAN456\)/s);
+  assert.equal(plannerAssignmentRequests.at(-1).get("job_id"), `in.(${dispatchTrip.id})`);
+  assert.equal(plannerAssignmentRequests.at(-1).get("released_at"), "is.null");
   for (const text of ["Next 7 Days", "Custom Range", "Unverified payment records across all dates"]) {
     assert.ok(adminDashboardHtml.includes(text));
   }
@@ -717,6 +732,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.equal(operationsRequests.at(-1).p_from, operationsRequests.at(-1).p_day);
   assert.equal(operationsRequests.at(-1).p_from, operationsRequests.at(-1).p_to);
   const operationsPath = "/admin?view=week&date=2033-01-06";
+  const dailyAssignmentRequests = plannerAssignmentRequests.length;
   const operations = await get(operationsPath, "admin");
   assert.match(operations.headers.get("cache-control"), /private.*no-store/);
   const operationsHtml = await operations.text();
@@ -731,6 +747,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.deepEqual(parkingRequests.slice(-2).sort(), ["2033-01-01", "2033-02-01"]);
   assert.match(custom, /day=2033-01-31[^>]*>.*?<td[^>]*>16<\/td>/s);
   assert.match(custom, /day=2033-02-01[^>]*>.*?<td[^>]*>27<\/td>/s);
+  assert.equal(plannerAssignmentRequests.length, dailyAssignmentRequests);
   const selectedDay = await (await get("/admin?date=2033-01-04", "admin")).text();
   assert.match(selectedDay, /Planner airport fixture/);
   assert.equal(operationsRequests.at(-1).p_day, "2033-01-04");

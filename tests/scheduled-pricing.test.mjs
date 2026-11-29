@@ -63,7 +63,7 @@ test("scheduled parking rates and discounts follow Malaysia billable periods and
   await role("authenticated", admin);
   assert.deepEqual(await rows("select min_days, percentage::text, validity_type, start_date, end_date from public.long_stay_discounts"),
     [{ min_days: 90, percentage: "30.00", validity_type: "all_time", start_date: null, end_date: null }]);
-  const [old] = await rows("select id, updated_at from public.bookings where reference=$1", [legacy.reference]);
+  const [old] = await rows("select id, updated_at from public.bookings where previous_reference=$1", [legacy.reference]);
   const snapshot = id => rows("select revision, quote from public.booking_price_snapshots where booking_id=$1 order by revision", [id]);
   assert.deepEqual(await snapshot(old.id), [{ revision: 1, quote: legacyQuote }]);
   const confirm = (booking, quote = null) => rows("select public.admin_confirm_with_vehicle_quote($1,$2,$3)",

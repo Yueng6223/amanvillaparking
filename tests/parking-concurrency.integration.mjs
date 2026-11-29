@@ -221,6 +221,19 @@ test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, sha
     await first.query("commit");
     assert.equal((await competingRemoval)?.code, "42501");
     assert.deepEqual((await owner.query("select id from public.user_profiles where role = 'admin' and is_active")).rows, [{ id: admin }]);
+
+    await Promise.all([first.query("reset role"), second.query("reset role")]);
+    const insertBooking = async client => (await client.query(
+      "insert into public.bookings(customer_profile_id) values ($1) returning reference", [admin],
+    )).rows[0].reference;
+    const bookingNumber = reference => BigInt(reference.slice(4));
+    await first.query("begin");
+    const heldReference = await insertBooking(first);
+    const concurrentReference = await insertBooking(second);
+    assert.match(concurrentReference, /^AVP-\d{6,}$/);
+    assert.equal(bookingNumber(concurrentReference), bookingNumber(heldReference) + 1n);
+    await first.query("rollback");
+    assert.equal(bookingNumber(await insertBooking(first)), bookingNumber(concurrentReference) + 1n);
   } finally {
     await first.end();
     await second.end();

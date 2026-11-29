@@ -173,7 +173,7 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     await setDatabaseRole("service_role");
     assert.deepEqual(await check(), { status: "ok", available: true });
     const receipt = await submit(50);
-    assert.match(receipt.reference, /^AV-\d{4}-\d{6,}$/);
+    assert.match(receipt.reference, /^AVP-\d{6,}$/);
     assert.deepEqual(await submit(50), receipt);
     assert.deepEqual(await submit(51), { status: "duplicate" });
     assert.deepEqual(await submit(50, { ...draft, name: "Changed" }), { status: "conflict" });
@@ -963,9 +963,8 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
   await t.test("booking reference, customer, check-in and check-out sort before pagination", async () => {
     await db.exec(`
       reset role;
-      insert into public.bookings (reference, guest_name, guest_phone, status, parking_type, parking_start_at, parking_end_at, created_by_staff)
-      select 'SORT-' || lpad(i::text, 2, '0'),
-        case when i % 2 = 0 then 'Sort fixture ' else 'SORT FIXTURE ' end || lpad((31 - i)::text, 2, '0'),
+      insert into public.bookings (guest_name, guest_phone, status, parking_type, parking_start_at, parking_end_at, created_by_staff)
+      select case when i % 2 = 0 then 'Sort fixture ' else 'SORT FIXTURE ' end || lpad((31 - i)::text, 2, '0'),
         '+60123456789', 'pending_confirmation', 'covered',
         timestamptz '2046-01-01 00:00+08' + i * interval '1 hour',
         timestamptz '2046-02-01 00:00+08' - i * interval '1 hour', '${id(1)}'
@@ -974,7 +973,8 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     await setDatabaseRole("authenticated", id(1));
     const list = async (sort, page) => (await rows(`select public.admin_list_bookings(
       'sort fixture', null, null, 'pending_confirmation', 'covered', null, null, $1, $2) as data`, [sort, page]))[0].data;
-    const ascending = Array.from({ length: 30 }, (_, i) => "SORT-" + String(i + 1).padStart(2, "0"));
+    const ascending = (await rows("select reference from public.bookings where guest_name ilike 'sort fixture %' order by parking_start_at"))
+      .map(row => row.reference);
     const descending = ascending.toReversed();
     for (const [sort, sequence] of [
       ["reference_asc", ascending], ["reference_desc", descending],

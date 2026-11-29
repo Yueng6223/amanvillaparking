@@ -63,7 +63,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
       <Card className="mb-5 p-4 sm:p-5">
         <form method="get" action={path} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <label className="text-sm font-medium sm:col-span-2">Booking reference or ID
-            <input className={input} name="booking" maxLength={120} defaultValue={booking} placeholder="AV-…" />
+            <input className={input} name="booking" maxLength={120} defaultValue={booking} placeholder="AVP-000212" />
           </label>
           <label className="text-sm font-medium">Payment date from<input className={input} name="from" type="date" defaultValue={from} /></label>
           <label className="text-sm font-medium">Payment date through<input className={input} name="to" type="date" defaultValue={to} /></label>

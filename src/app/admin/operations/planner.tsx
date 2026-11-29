@@ -1,5 +1,6 @@
 ﻿import Link from "next/link";
 import { Badge, Card } from "@/components/ui";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { dispatchLink } from "@/lib/dispatch/links";
 import { addDays, dashboardHref, weekStart } from "@/lib/operations/dates";
 import type { OperationsDashboard } from "@/lib/operations/model";
@@ -42,10 +43,40 @@ export function RangePlanner({ dates, reports, today }: { dates: string[]; repor
   );
 }
 
-export function DailyOperations({ day, data }: { day: string; data: OperationsDashboard }) {
+type PlannerAssignment = {
+  id: string;
+  job_id: string;
+  driver: { full_name: string } | null;
+  vehicle: { name: string; registration_number: string } | null;
+};
+
+async function loadAssignments(client: SupabaseClient, jobIds: string[]) {
+  const byJob = new Map<string, PlannerAssignment[]>();
+  const pageSize = 500;
+  for (let offset = 0; jobIds.length; offset += pageSize) {
+    const { data, error } = await client.from("shuttle_assignments")
+      .select("id,job_id,driver:drivers!shuttle_assignments_driver_id_fkey(full_name),vehicle:shuttle_vehicles!shuttle_assignments_vehicle_id_fkey(name,registration_number)")
+      .in("job_id", jobIds).is("released_at", null).order("created_at").order("id").range(offset, offset + pageSize - 1)
+      .overrideTypes<PlannerAssignment[], { merge: false }>();
+    if (error) return { byJob, failed: true };
+    for (const row of data) {
+      if (!row.driver && !row.vehicle) continue;
+      const assignments = byJob.get(row.job_id) ?? [];
+      assignments.push(row);
+      byJob.set(row.job_id, assignments);
+    }
+    if (data.length < pageSize) break;
+  }
+  return { byJob, failed: false };
+}
+
+export async function DailyOperations({ day, data, client }: { day: string; data: OperationsDashboard; client: SupabaseClient }) {
   const dayStart = Date.parse(day + "T00:00:00+08:00");
+  const jobIds = [...new Set(data.daily.filter(event => event.kind === "shuttle").map(event => event.id))];
+  const { byJob, failed } = await loadAssignments(client, jobIds);
   return (
     <Card>
+      {failed && <p role="status" className="px-4 pt-3 text-sm text-amber-900">Some shuttle assignment details could not be loaded.</p>}
       {data.daily.length === 0 ? <p className="p-4 text-sm text-slate-600">No check-ins, check-outs, or shuttle pickups for {dayLabel(day)}.</p> : (
         <ul className="divide-y divide-slate-200">
           {data.daily.map(event => {
@@ -66,6 +97,10 @@ export function DailyOperations({ day, data }: { day: string; data: OperationsDa
                       : event.fully_staffed === false && event.editable && <Badge tone="amber">Needs staffing</Badge>}
                   </span>
                   {event.detail && <span className="block break-words text-sm text-slate-700">{event.detail}</span>}
+                  {shuttle && byJob.get(event.id)?.map(({ id, driver, vehicle }) => <span key={id} className="flex flex-wrap gap-x-3 break-words text-sm text-slate-700">
+                    {driver && <span><span className="font-medium">Driver</span> {driver.full_name}</span>}
+                    {vehicle && <span><span className="font-medium">Vehicle</span> {vehicle.name} ({vehicle.registration_number})</span>}
+                  </span>)}
                 </span>
               </Link>
             </li>;

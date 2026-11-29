@@ -9,7 +9,7 @@ import { createPrivilegedClient, supabaseServerSecret } from "@/lib/auth/privile
 import { activeShuttleRoutes } from "@/lib/booking/route-catalog";
 import { validateBooking, type Booking } from "@/lib/booking/validation";
 import type { BookingQuote } from "@/lib/booking/pricing";
-import { confirmationPath, receiptCookie } from "@/lib/booking/receipt";
+import { confirmationPath, isBookingReceiptReference, receiptCookie } from "@/lib/booking/receipt";
 
 function fingerprint(value: string) {
   return createHmac("sha256", supabaseServerSecret()).update(value).digest("hex");
@@ -94,7 +94,7 @@ export async function submitBooking(form: FormData, reviewedQuote: BookingQuote)
     if (data?.status === "limited" || data?.status === "conflict" || data?.status === "duplicate") {
       return { ok: false, error: data.status as "limited" | "conflict" | "duplicate" } as const;
     }
-    if (data?.status !== "ok" || typeof data.reference !== "string" || !/^AV-\d{4}-\d{6,}$/.test(data.reference)) {
+    if (data?.status !== "ok" || typeof data.reference !== "string" || !isBookingReceiptReference(data.reference)) {
       return { ok: false, error: "unavailable" } as const;
     }
     const language = form.get("language") === "ms" ? "ms" : "en";
