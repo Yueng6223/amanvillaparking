@@ -47,8 +47,10 @@ const dispatchTrip = {
   booking_id: managedBooking, reference: managedRecord.reference, customer: "Dispatch customer fixture", pickup_location: "Lobby", destination: "KLIA Terminal 2",
   dispatch_start: "2033-01-03T15:00:00Z", dispatch_end: "2033-01-03T17:00:00Z",
   requested_pickup_at: "2033-01-03T15:00:00Z",
-  passengers: 4, suitcases: 2, flight: "MH 200", assignment_count: 0, pair_count: 0, seats: 0, luggage: 0, editable: true, pairs: [],
+  passengers: 4, suitcases: 2, small_suitcases: 0, flight: "MH 200", assignment_count: 0, pair_count: 0, seats: 0, luggage: 0, editable: true, pairs: [],
 };
+const dispatchProfile = { id: "00000000-0000-4000-8000-000000000558", name: "Airport luggage", is_active: true,
+  passenger_capacity: 8, large_suitcase_capacity: 4, small_suitcase_capacity: 2 };
 const assignedPair = {
   id: "00000000-0000-4000-8000-000000000553",
   driver_id: fleetDriver.id, driver_name: fleetDriver.full_name, vehicle_id: fleetVehicle.id,
@@ -64,6 +66,9 @@ const delayedDispatchTrip = {
 const unconfiguredDispatchTrip = {
   ...dispatchTrip, id: "00000000-0000-4000-8000-000000000555",
   requested_pickup_at: dispatchTrip.dispatch_start, dispatch_start: null, dispatch_end: null,
+};
+const unverifiedDispatchTrip = {
+  ...unconfiguredDispatchTrip, id: "00000000-0000-4000-8000-000000000557", small_suitcases: null,
 };
 const understaffedDispatchTrip = {
   ...upcomingDispatchTrip, id: "00000000-0000-4000-8000-000000000556", pickup_location: "Partially staffed pickup fixture",
@@ -296,7 +301,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
       dispatchResourceRequests.push(JSON.parse(Buffer.concat(chunks).toString()));
       response.end(JSON.stringify({ drivers: [{ id: fleetDriver.id, name: fleetDriver.full_name, issue: null },
         { id: "00000000-0000-4000-8000-000000000443", name: "Off-shift driver fixture", issue: "working_hours" }],
-        vehicles: [{ id: fleetVehicle.id, name: fleetVehicle.name, passenger_capacity: 8, large_suitcase_capacity: 4, issue: null }] }));
+        vehicles: [{ id: fleetVehicle.id, name: fleetVehicle.name, issue: null, profiles: [dispatchProfile] }] }));
     } else if (request.url === "/rest/v1/rpc/admin_dispatch_board" && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -316,7 +321,13 @@ test("production routes enforce authorization and private caching", { timeout: 3
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const { p_job: id } = JSON.parse(Buffer.concat(chunks).toString());
-      response.end(JSON.stringify(id === unconfiguredDispatchTrip.id ? unconfiguredDispatchTrip : dispatchTrip));
+      response.end(JSON.stringify([unconfiguredDispatchTrip, unverifiedDispatchTrip, upcomingDispatchTrip].find(job => job.id === id) ?? {
+        ...dispatchTrip, vehicle_plan: [{ id: fleetVehicle.id, name: fleetVehicle.name, profile: dispatchProfile.name,
+          profileId: dispatchProfile.id, passengers: 4, large: 2, small: 0 }],
+      }));
+    } else if (request.url.startsWith("/rest/v1/shuttle_jobs?select=legacy_review_state") && role === "admin") {
+      const params = new URL(request.url, "http://localhost").searchParams;
+      response.end(JSON.stringify([{ legacy_review_state: params.get("id") === `eq.${unverifiedDispatchTrip.id}` ? "unverified" : null }]));
     } else if (request.url === "/rest/v1/rpc/admin_save_dispatch" && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -333,7 +344,8 @@ test("production routes enforce authorization and private caching", { timeout: 3
       }];
       response.end(JSON.stringify({ total: 26, rows }));
     } else if (request.url === "/rest/v1/rpc/admin_booking_detail" && role === "admin") {
-      response.end(JSON.stringify({ booking: managedRecord, staffing: "none", vehicles: [], jobs: [], history: [] }));
+      response.end(JSON.stringify({ booking: { ...managedRecord, notes: "Arrange a hotel drop-off.\nFive passengers." },
+        staffing: "none", vehicles: [], jobs: [], history: [] }));
     } else if (request.url === "/rest/v1/rpc/admin_save_booking" && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -661,6 +673,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.ok(csv.includes('"AV-TEST-25","\'=1+1, ""CSV fixture"""'));
   const booking = await get("/admin/bookings/" + managedBooking, "admin");
   const bookingHtml = await booking.text();
+  assert.match(bookingHtml, /Booking overview.*?<dt[^>]*>Booking notes<\/dt><dd[^>]*>Arrange a hotel drop-off\.\nFive passengers\.<\/dd>/s);
   assert.match(bookingHtml, /Edit booking details/);
   assert.match(bookingHtml, /Activity history/);
   assert.match(bookingHtml, /Partially Paid/);
@@ -1086,8 +1099,17 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(dispatchHtml, /<time[^>]*><span[^>]*>3 Jan 2033<\/span><span[^>]*>11:00\s*pm<\/span><\/time>/);
   const selectedTripPosition = dispatchHtml.indexOf('id="trip-' + dispatchTrip.id + '"');
   assert.ok(selectedTripPosition > dispatchHtml.indexOf('id="dispatch-attention"'));
-  const editorPosition = dispatchHtml.indexOf('id="dispatch-editor"');
-  assert.ok(editorPosition > selectedTripPosition && editorPosition < dispatchHtml.indexOf('id="dispatch-upcoming"'));
+  const modal = dispatchHtml.match(/<dialog[^>]*id="dispatch-editor"[^>]*>.*?<\/dialog>/s)?.[0];
+  assert.ok(modal, "Expected an assignment dialog separate from the trip rows");
+  assert.doesNotMatch(dispatchHtml.slice(selectedTripPosition, dispatchHtml.indexOf("</li>", selectedTripPosition)), /<dialog/);
+  assert.match(modal, /Assign driver &amp; vehicle/);
+  assert.match(modal, /Requested pickup.*?Lobby.*?KLIA Terminal 2.*?Estimated duration \(including buffer\)<\/dt><dd>120 min<\/dd>/s);
+  assert.doesNotMatch(modal, /Expected operational interval/);
+  assert.match(modal, /<details class="[^"]*"><summary[^>]*>Suggested Vehicles and Capacity<\/summary>/);
+  assert.doesNotMatch(modal, /Reservation vehicle plan/i);
+  assert.match(modal, new RegExp(`<option[^>]*value="${fleetVehicle.id}" selected=""`));
+  assert.match(modal, new RegExp(`<option[^>]*value="${dispatchProfile.id}" selected=""`));
+  assert.match(modal, /<button[^>]*type="submit"[^>]*disabled=""[^>]*>Save assignment<\/button>/);
   assert.ok(dispatchHtml.indexOf("Delayed pickup fixture") < dispatchHtml.indexOf("Upcoming pickup fixture"));
   assert.match(dispatchHtml, /Driver Schedule/);
   assert.match(dispatchHtml, /1(?:\s|<!-- -->)+trip pending/);
@@ -1102,6 +1124,12 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(missingDuration, /A route duration is missing for this trip/);
   assert.equal(dispatchResourceRequests.length, beforeUnconfigured);
   assert.deepEqual(boardRequests.at(-1), { p_from: "2033-01-03", p_to: "2033-01-04", p_filter: null, p_page: 1 });
+  const unverified = await (await get("/admin/dispatch?job=" + unverifiedDispatchTrip.id, "admin")).text();
+  assert.match(unverified, /Small luggage <strong>Unknown<\/strong>/);
+  assert.match(unverified, /Verify the passenger and luggage quantities/);
+  assert.equal(dispatchResourceRequests.length, beforeUnconfigured);
+  const existing = await (await get("/admin/dispatch?job=" + upcomingDispatchTrip.id, "admin")).text();
+  assert.match(existing, new RegExp(`<option[^>]*value="${fleetDriver.id}" selected=""`));
 
   async function sendDispatchAction(name, args, role, requestPath = dispatchPath) {
     const [action] = Object.entries(references.node).find(([, record]) => record.exportedName === name);
@@ -1119,6 +1147,13 @@ test("production routes enforce authorization and private caching", { timeout: 3
     vehicleId: fleetVehicle.id })) dispatchForm.set(key, value);
   const dispatchArgs = [dispatchTrip.id, dispatchTrip.version, dispatchForm];
   assert.match(await sendDispatchAction("saveDispatch", dispatchArgs, "driver"), /Active admin access is required/);
+  assert.equal(dispatchRequests.length, 0);
+  const duplicate = new FormData();
+  for (let i = 0; i < 2; i++) {
+    duplicate.append("driverId", fleetDriver.id);
+    duplicate.append("vehicleId", fleetVehicle.id);
+  }
+  assert.match(await sendDispatchAction("saveDispatch", [dispatchTrip.id, dispatchTrip.version, duplicate], "admin"), /different vehicle/);
   assert.equal(dispatchRequests.length, 0);
   assert.match(await sendDispatchAction("saveDispatch", dispatchArgs, "admin"), /Dispatch saved/);
   assert.deepEqual(dispatchRequests[0].p_pairs, [{ driver_id: fleetDriver.id, vehicle_id: fleetVehicle.id }]);

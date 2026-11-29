@@ -68,6 +68,7 @@ export type BookingRecord = {
   rejected_at: string | null;
   cancelled_at: string | null;
   cancellation_reason: string | null;
+  notes: string | null;
   created_at: string;
   updated_at: string;
 };

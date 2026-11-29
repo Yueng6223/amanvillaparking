@@ -44,6 +44,7 @@ export async function saveDispatch(id: string, version: string, form: FormData):
   });
   if (error) {
     if (error.code === "RT004") return { error: "Set a requested pickup and an active route in the booking before assigning resources." };
+    if (error.code === "RT003") return { error: "The route timing changed. Refresh availability before saving again." };
     if (error.code === "DS004") {
       const [kind, issue] = (error.details ?? "").split(":");
       const label = kind === "vehicle" ? "Vehicle" : "Driver";

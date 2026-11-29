@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { recommendVehicles } from "../src/lib/dispatch/recommendation.ts";
+import { draftPairs } from "../src/lib/dispatch/draft.ts";
 
 const van = (id, seats, luggage) => ({ id, name: id, seats, luggage });
 
@@ -30,4 +31,26 @@ test("dispatch recommends distinct vehicles for all three capacity categories", 
   assert.equal(recommendVehicles(options, 2, 6, 5, 5).choices.length, 0);
   assert.deepEqual(recommendVehicles(options, 3, 6, 5, 5).choices.map(choice => choice.id), ["seats", "large", "small"]);
   assert.match(recommendVehicles(options.slice(0, 2), 3, 6, 5, 5).reasons.join(" "), /Small luggage shortage/);
+});
+
+test("a new multi-vehicle draft prefills vehicles and profiles but leaves drivers unassigned", () => {
+  const suggestedVehicles = [{ id: "van-a", profileId: "large-luggage" }, { id: "van-b", profileId: "standard" }];
+  const rows = draftPairs({ pairs: [] }, { suggestedVehicles });
+  assert.deepEqual(rows.map(({ driverId, vehicleId, profileId }) => ({ driverId, vehicleId, profileId })), [
+    { driverId: "", vehicleId: "van-a", profileId: "large-luggage" },
+    { driverId: "", vehicleId: "van-b", profileId: "standard" },
+  ]);
+  assert.deepEqual(draftPairs({ pairs: [] }, null), []);
+});
+
+test("editing retains saved assignments and a new draft skips unavailable reservation choices", () => {
+  const saved = { id: "assignment", driver_id: "driver", vehicle_id: "saved-van", capacity_profile_id: "saved-profile" };
+  const suggestedVehicles = [{ id: "available-van", profileId: "standard" }];
+  const resources = { vehicles: [{ id: "reserved-van", issue: "unavailable" }] };
+  const vehicle_plan = [{ id: "reserved-van", profileId: "reserved-profile" }, { id: "second-van", profileId: "second-profile" }];
+  const availability = { resources, suggestedVehicles };
+  assert.deepEqual(draftPairs({ pairs: [saved], vehicle_plan }, availability), [
+    { key: "assignment", driverId: "driver", vehicleId: "saved-van", profileId: "saved-profile" },
+  ]);
+  assert.deepEqual(draftPairs({ pairs: [], vehicle_plan }, availability).map(row => row.vehicleId), ["available-van", ""]);
 });

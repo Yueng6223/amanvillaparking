@@ -46,8 +46,9 @@ function activity(entry: BookingDetail["history"][number]) {
   return "Updated";
 }
 
-function BookingOverview({ detail }: { detail: BookingDetail }) {
+function BookingOverview({ detail, originalNotes }: { detail: BookingDetail; originalNotes?: string }) {
   const { booking, vehicles, staffing } = detail;
+  const bookingNotes = booking.notes?.trim() || originalNotes?.trim();
   return (
     <Card className="space-y-4 p-4 sm:p-5">
       <h2 className="font-semibold">Booking overview</h2>
@@ -59,6 +60,16 @@ function BookingOverview({ detail }: { detail: BookingDetail }) {
         <div><dt className="font-medium">Submitted</dt><dd>{displayDate(booking.created_at)}</dd></div>
         <div><dt className="font-medium">Actual check-in and check-out</dt><dd>{displayDate(booking.checked_in_at)} / {displayDate(booking.checked_out_at)}</dd></div>
         {booking.cancellation_reason && <div><dt className="font-medium">Closure reason</dt><dd>{booking.cancellation_reason}</dd></div>}
+        {bookingNotes && <div className="col-span-full">
+          <dt className="font-medium">Booking notes</dt><dd className="whitespace-pre-wrap break-words">{bookingNotes}</dd>
+        </div>}
+        {detail.jobs.map(job => {
+          const notes = job.notes?.trim();
+          return notes && <div key={job.id} className="col-span-full">
+            <dt className="font-medium">{job.job_type === "departure" ? "Departure shuttle notes" : "Return shuttle notes"}</dt>
+            <dd className="whitespace-pre-wrap break-words">{notes}</dd>
+          </div>;
+        })}
       </dl>
       <div className="flex flex-wrap gap-2">
         <Badge tone="teal">{statusLabels[displayStatus(booking)]}</Badge>
@@ -162,7 +173,7 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
           Print / Save as PDF
         </Link>} />
       <div className="space-y-4">
-        <BookingOverview detail={detail} />
+        <BookingOverview detail={detail} originalNotes={legacyReview?.source.raw.customer_notes} />
         {legacyReview && <LegacyBookingReview detail={detail} review={legacyReview} now={Date.parse(legacyReview.evaluated_at)} capacityReview={legacyReview.capacity_review} />}
         {legacy?.error && <p role="alert">Legacy review information could not be loaded.</p>}
         <BookingOperations detail={{ booking, staffing: detail.staffing }} quote={latestQuote?.quote} key={"actions-" + booking.updated_at} />

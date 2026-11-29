@@ -51,6 +51,7 @@ async function updateRoute(client: SupabaseClient, id: string, patch: NonNullabl
   const { error } = await client.from("shuttle_routes").update(patch).eq("id", id).select("id").single();
   if (error) return { ok: false, message: "Changes could not be saved. Try again." };
   revalidatePath(path);
+  revalidatePath("/admin/dispatch");
   return { ok: true, message: "Changes saved." };
 }
 

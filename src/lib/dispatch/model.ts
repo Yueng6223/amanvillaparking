@@ -19,8 +19,9 @@ export type DispatchJob = {
   booking_id: string; reference: string | null; customer: string | null;
   pickup_location: string; destination: string; requested_pickup_at: string | null;
   scheduled_pickup_at: string | null; expected_end_at: string | null; flight: string | null; notes: string | null;
-  passengers: number; suitcases: number; seats: number; luggage: number; pair_count: number; assignment_count: number;
-  small_suitcases?: number; small_luggage?: number;
+  passengers: number | null; suitcases: number | null; seats: number; luggage: number; pair_count: number; assignment_count: number;
+  small_suitcases?: number | null; small_luggage?: number;
+  legacy_review_state?: "unverified" | "historical" | "verified" | null;
   fully_staffed: boolean; conflicts: boolean; assignment_conflict: string | null; editable: boolean; pairs: DispatchPair[];
   dispatch_start?: string | null;
   dispatch_end?: string | null;
@@ -39,8 +40,10 @@ export type Recommendation = {
 };
 
 export type Availability = {
+  interval: { start: string; end: string };
   resources: DispatchResources;
   recommendation: Recommendation;
+  suggestedVehicles: VehicleChoice[];
   passengers: number;
   suitcases: number;
   smallSuitcases: number;

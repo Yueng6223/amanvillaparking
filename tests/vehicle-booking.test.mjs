@@ -185,9 +185,34 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   assert.equal(amended.booking.status, "confirmed");
 
   const erl = await route("AmanVilla Parking", "ERL Salak Tinggi");
+  await rows("update public.shuttle_routes set estimated_duration_minutes=15, buffer_minutes=5 where id=$1", [erl]);
   const erlBooking = await submit("11", 8, { ...separate, routeId: erl, pickup: at("11") });
   const [{ detail: erlDetail }] = await rows("select public.admin_booking_detail($1) as detail", [erlBooking.id]);
   assert.equal(erlDetail.jobs[0].transfer_preference, "airport_dropoff_first");
+  const erlJob = erlDetail.jobs[0];
+  const readDispatch = async () => (await rows("select public.admin_dispatch_job($1) as job", [erlJob.id]))[0].job;
+  const minutes = (from, to) => (Date.parse(to) - Date.parse(from)) / 60_000;
+  const beforeRouteEdit = await readDispatch();
+  assert.equal(minutes(beforeRouteEdit.dispatch_start, beforeRouteEdit.dispatch_end), 20);
+  await rows("update public.shuttle_routes set buffer_minutes=30 where id=$1", [erl]);
+  const proposed = await readDispatch();
+  assert.equal(minutes(proposed.dispatch_start, proposed.dispatch_end), 45);
+  const saveErl = (version, vehicle) => rows("select public.admin_save_dispatch($1,$2,$3,null)", [erlJob.id, version,
+    JSON.stringify([{ vehicle_id: vehicle, driver_id: null }])]);
+  await rows("select public.admin_save_resource_block('vehicle',$1,null,'2049-02-11 10:25+08','2049-02-11 10:35+08','Maintenance',false)", [fleet.A]);
+  await assert.rejects(saveErl(proposed.version, fleet.A), { code: "DS004" });
+  await saveErl(proposed.version, fleet.C);
+  const savedErl = await readDispatch();
+  assert.equal(minutes(savedErl.scheduled_pickup_at, savedErl.expected_end_at), 45);
+  await rows("update public.shuttle_routes set buffer_minutes=10 where id=$1", [erl]);
+  const shorter = await readDispatch();
+  assert.equal(minutes(shorter.scheduled_pickup_at, shorter.expected_end_at), 45);
+  assert.equal(minutes(shorter.dispatch_start, shorter.dispatch_end), 25);
+  await saveErl(shorter.version, fleet.C);
+  const resaved = await readDispatch();
+  assert.equal(minutes(resaved.scheduled_pickup_at, resaved.expected_end_at), 25);
+  assert.deepEqual(await rows("select route_duration_minutes,route_buffer_minutes from public.shuttle_jobs where id=$1", [erlJob.id]),
+    [{ route_duration_minutes: 15, route_buffer_minutes: 5 }]);
   await activate(["A"]);
   const alternate = { ...separate, pickup: at("10") };
   assert.equal((await estimate(at("10"), alternate)).charge, "30.00");

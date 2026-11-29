@@ -147,7 +147,8 @@ test("legacy batch writes atomically, preserves confirmed parking and prevents d
   const unknown = (await row("select public.admin_list_bookings_filtered(null,null,null,null,null,null,null,'checkin',1,'price') as r")).r.rows[0];
   await row("select public.admin_review_legacy_booking($1,'price',$2)", [unknown.id, JSON.stringify({ agreed: "41.20" })]);
   assert.equal((await row("select public.admin_booking_payments($1) as p", [unknown.id])).p.total, "41.20");
-  const job = (await row("select public.admin_booking_detail($1) as d", [b.id])).d.jobs[0];
+  const { booking: importedBooking, jobs: [job] } = (await row("select public.admin_booking_detail($1) as d", [b.id])).d;
+  assert.equal(importedBooking.notes, base.customer_notes);
   await row("select public.admin_review_legacy_booking($1,'shuttle',$2)", [b.id,
     JSON.stringify({ job: job.id, pickup: base.checkin_at, passengers: 4, large: 1, small: 0 })]);
   assert.equal((await row("select public.admin_dispatch_staffing_queue(1) as queue")).queue.jobs[0].id, job.id);
