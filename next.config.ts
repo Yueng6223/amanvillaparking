@@ -4,6 +4,7 @@ const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  serverExternalPackages: ["pdfkit"],
   async redirects() {
     return [
       { source: "/admin/bookings/new", destination: "/book", permanent: true },

@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { encodeReply } from "next/dist/compiled/react-server-dom-turbopack/client.node.js";
+import { extractText, getDocumentProxy } from "unpdf";
 
 const profiles = {
   admin: { role: "admin", is_active: true },
@@ -307,8 +308,24 @@ test("production routes enforce authorization and private caching", { timeout: 3
     } else if (request.url === "/rest/v1/rpc/admin_dispatch_board" && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
-      boardRequests.push(JSON.parse(Buffer.concat(chunks).toString()));
-      response.end(JSON.stringify({ total: 3, jobs: [upcomingDispatchTrip, dispatchTrip, delayedDispatchTrip] }));
+      const query = JSON.parse(Buffer.concat(chunks).toString());
+      boardRequests.push(query);
+      if (query.p_from >= "2039-01-02" && query.p_from <= "2039-01-04") {
+        const trips = Array.from({ length: 45 }, (_, i) => ({ ...upcomingDispatchTrip,
+          id: `00000000-0000-4000-8000-${String(700 + i).padStart(12, "0")}`,
+          reference: `AVP-${String(700 + i).padStart(6, "0")}`, customer: i === 0 ? "陈小明" : `Report customer ${i}`,
+          scheduled_pickup_at: `2039-01-02T15:${String(i).padStart(2, "0")}:00Z`, expected_end_at: "2039-01-02T17:00:00Z",
+          pairs: [...upcomingDispatchTrip.pairs, { ...assignedPair, id: "second-report-pair", driver_name: "Second Driver", vehicle_name: "Second Shuttle", plate: "VAN002" }],
+        }));
+        const tomorrow = { ...trips[0], id: "00000000-0000-4000-8000-000000000750", reference: "AVP-000750",
+          scheduled_pickup_at: "2039-01-03T09:00:00Z", expected_end_at: "2039-01-03T10:00:00Z" };
+        const delayed = { ...delayedDispatchTrip, reference: "AVP-000799" };
+        const selected = query.p_from === "2039-01-02" ? [delayed, ...trips] : [];
+        if (query.p_from <= "2039-01-03" && query.p_to >= "2039-01-03") selected.push(tomorrow);
+        response.end(JSON.stringify({ total: selected.length, jobs: selected.slice((query.p_page - 1) * 40, query.p_page * 40) }));
+      } else {
+        response.end(JSON.stringify({ total: 3, jobs: [upcomingDispatchTrip, dispatchTrip, delayedDispatchTrip] }));
+      }
     } else if (request.url === "/rest/v1/rpc/admin_dispatch_staffing_queue" && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -1192,6 +1209,44 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const savedDispatch = await (await get("/admin/dispatch?view=week&from=2033-01-03&notice=assignment-saved", "admin")).text();
   assert.match(savedDispatch, /role="status"[^>]*>.*?Assignment saved/s);
   assert.doesNotMatch(savedDispatch, /id="dispatch-editor"/);
+
+  const tripsExportPath = "/api/admin/dispatch/export?from=2039-01-02&to=2039-01-02";
+  assert.equal((await get(tripsExportPath)).status, 401);
+  assert.equal((await get(tripsExportPath, "driver")).status, 403);
+  assert.equal((await get(tripsExportPath + "&filter=invalid", "admin")).status, 400);
+  assert.equal((await get(tripsExportPath + "&filter=conflicts", "admin")).status, 404);
+  const exportDay = "/admin/dispatch?view=day&from=2039-01-02";
+  const firstPage = await (await get(exportDay, "admin")).text();
+  const secondPage = await (await get(exportDay + "&page=2", "admin")).text();
+  assert.match(firstPage, /Export PDF/);
+  assert.doesNotMatch(firstPage, /AVP-000744/);
+  assert.match(secondPage, /AVP-000744/);
+  const noMatches = await (await get(exportDay + "&filter=conflicts", "admin")).text();
+  assert.match(noMatches, /<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Export PDF<\/button>/s);
+
+  async function verifyTripsPdf(from, to, filter = "") {
+    const response = await get(`/api/admin/dispatch/export?from=${from}&to=${to}&filter=${filter}`, "admin");
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "application/pdf");
+    assert.match(response.headers.get("cache-control"), /private.*no-store/);
+    assert.equal(response.headers.get("content-disposition"), `attachment; filename="AmanVilla_Shuttle_Trips_${from}${from === to ? "" : `_to_${to}`}.pdf"`);
+    return extractText(await getDocumentProxy(new Uint8Array(await response.arrayBuffer())), { mergePages: true });
+  }
+  const oneDay = await verifyTripsPdf("2039-01-02", "2039-01-02", "full");
+  assert.ok(oneDay.totalPages > 1);
+  assert.match(oneDay.text, /Malaysia time/);
+  assert.match(oneDay.text, /Passengers.*?Large\s+bags.*?Small\s+bags.*?Drivers.*?Vehicles \/ plates/s);
+  assert.match(oneDay.text, /Departure.*?MH 200/s);
+  assert.match(oneDay.text, /陈小明/);
+  assert.match(oneDay.text, /Second Driver.*?VAN002/s);
+  assert.match(oneDay.text, /3 Jan 2039/);
+  assert.deepEqual([...oneDay.text.matchAll(/AVP-\d{6}/g)].map(match => match[0]),
+    Array.from({ length: 45 }, (_, i) => `AVP-${String(700 + i).padStart(6, "0")}`));
+  const tomorrowReport = await verifyTripsPdf("2039-01-03", "2039-01-03");
+  assert.deepEqual(tomorrowReport.text.match(/AVP-\d{6}/g), ["AVP-000750"]);
+  const weekReport = await verifyTripsPdf("2039-01-02", "2039-01-08");
+  assert.equal(weekReport.text.match(/AVP-\d{6}/g).length, 46);
+  assert.match(weekReport.text, /8 January 2039/);
 
   const routeRow = routesPage.match(/<tr role="row"[^>]*>(?:(?!<tr[ >]).)*?aria-label="Edit Route origin fixture to Route destination fixture"(?:(?!<tr[ >]).)*?<\/tr>/s);
   assert.ok(routeRow, "Saved route row is missing");

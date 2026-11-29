@@ -7,7 +7,7 @@ import { isUuid } from "@/lib/admin-bookings/input";
 import { requirePageRole } from "@/lib/auth/authorize";
 import { dispatchAvailability } from "@/lib/dispatch/availability";
 import { readDispatchJob, readDispatchPlan } from "@/lib/dispatch/job";
-import { isOpenTrip, readDispatchBoard, readStaffingQueue, readTripReports, tripNeedsAttention } from "@/lib/dispatch/board";
+import { isOpenTrip, matchesDispatchFilter, readDispatchBoard, readStaffingQueue, readTripReports, tripNeedsAttention, upcomingTrips } from "@/lib/dispatch/board";
 import { dispatchFilters, type DispatchJob } from "@/lib/dispatch/model";
 import { addDays, weekStart } from "@/lib/operations/dates";
 import type { OperationsDashboard } from "@/lib/operations/model";
@@ -17,6 +17,7 @@ import { AssignmentToast } from "./assignment-toast";
 import { DriverTimeline } from "./driver-timeline";
 import { DispatchEditor } from "./editor";
 import { DispatchJobFeedback } from "./job-feedback";
+import { ExportTripsButton } from "./export-trips-button";
 import { TripList } from "./trip-list";
 
 export const metadata: Metadata = { title: "Shuttle Dispatch | AmanVilla Parking" };
@@ -31,17 +32,6 @@ const pageSize = 40;
 
 function value(query: Query, key: string) {
   return typeof query[key] === "string" ? query[key].trim() : "";
-}
-
-function filtersMatch(job: DispatchJob, filter: string) {
-  switch (filter) {
-    case "assigned": return job.assignment_count > 0;
-    case "unassigned": return job.assignment_count === 0;
-    case "partial": return job.assignment_count > 0 && (!job.fully_staffed || job.conflicts);
-    case "full": return job.fully_staffed && !job.conflicts;
-    case "conflicts": return job.conflicts;
-    default: return true;
-  }
 }
 
 function WeekOverview({ from, reports, href }: {
@@ -128,9 +118,10 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
 
   const weekly = Object.fromEntries(planning.flatMap((result, index) =>
     result.data && !result.error ? [[weeks[index], result.data as OperationsDashboard]] : []));
-  const matching = (jobs ?? []).filter(job => filtersMatch(job, filter));
+  const matching = (jobs ?? []).filter(job => matchesDispatchFilter(job, filter));
   const needsAttention = (job: DispatchJob) => tripNeedsAttention(job, reports.get(job.id), now);
-  const ordered = [...matching.filter(needsAttention), ...matching.filter(job => !needsAttention(job) && isOpenTrip(job)),
+  const upcoming = upcomingTrips(jobs ?? [], reports, filter, now);
+  const ordered = [...matching.filter(needsAttention), ...upcoming,
     ...matching.filter(job => !isOpenTrip(job))];
   const lastPage = Math.max(1, Math.ceil((queue?.total ?? ordered.length) / pageSize));
   const page = queue?.page ?? Math.min(requestedPage, lastPage);
@@ -217,7 +208,10 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
                 : lastPage > 1 ? "No trips requiring action on this page." : "No trips requiring action."} />
           </section>
           {!staffingQueue && <section aria-labelledby="dispatch-upcoming" className="space-y-2">
-            <h2 id="dispatch-upcoming" className="text-lg font-semibold">Upcoming trips</h2>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <h2 id="dispatch-upcoming" className="text-lg font-semibold">Upcoming trips</h2>
+              <ExportTripsButton key={`${from}:${to}:${filter}`} from={from} to={to} filter={filter} disabled={!upcoming.length} />
+            </div>
             <TripList jobs={upcomingRows} reports={reports} now={now} jobHref={jobHref}
               empty={lastPage > 1 ? "No upcoming trips on this page." : "No upcoming trips."} />
             {!!closedRows.length && <details className="space-y-2" open={closedRows.some(row => row.id === selected) || undefined}>

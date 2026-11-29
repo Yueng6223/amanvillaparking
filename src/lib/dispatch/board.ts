@@ -42,6 +42,21 @@ export function tripNeedsAttention(job: DispatchJob, report: TripReport | undefi
   return isOpenTrip(job) && (job.conflicts || !job.fully_staffed || !!report || tripOverdue(job, now));
 }
 
+export function matchesDispatchFilter(job: DispatchJob, filter: string) {
+  switch (filter) {
+    case "assigned": return job.assignment_count > 0;
+    case "unassigned": return job.assignment_count === 0;
+    case "partial": return job.assignment_count > 0 && (!job.fully_staffed || job.conflicts);
+    case "full": return job.fully_staffed && !job.conflicts;
+    case "conflicts": return job.conflicts;
+    default: return true;
+  }
+}
+
+export function upcomingTrips(jobs: DispatchJob[], reports: Map<string, TripReport>, filter: string, now: number) {
+  return jobs.filter(job => matchesDispatchFilter(job, filter) && isOpenTrip(job) && !tripNeedsAttention(job, reports.get(job.id), now));
+}
+
 export function tripOverdue(job: DispatchJob, now: number) {
   return job.status === "in_transit" && !!job.expected_end_at && Date.parse(job.expected_end_at) <= now;
 }
