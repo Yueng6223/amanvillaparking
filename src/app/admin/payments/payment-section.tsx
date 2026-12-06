@@ -100,7 +100,7 @@ export function PaymentSection({ booking, summary, today, legacy }: { booking: s
                 {record.is_reversed ? "Reversed" : reviewLabels[record.verification_status]}
               </Badge>
             </div>
-            <p>{allPaymentMethods[record.method]} · {record.payment_date}{record.reference && " · Ref " + record.reference}</p>
+            <p>{allPaymentMethods[record.method]} · {record.payment_date ?? "Payment date unknown"}{record.reference && " · Ref " + record.reference}</p>
             {record.remarks && <p className="whitespace-pre-wrap break-words text-slate-600">{record.remarks}</p>}
             {record.verified_at && <p className="text-slate-600">Verified by {record.verifier_name ?? record.verified_by ?? "Unknown admin"} · {displayDate(record.verified_at)}</p>}
             {record.reverses_payment_id && <Link href={"#payment-" + record.reverses_payment_id} className="text-teal-800 underline">View original entry</Link>}

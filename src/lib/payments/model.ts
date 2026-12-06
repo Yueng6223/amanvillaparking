@@ -2,10 +2,10 @@ export const paymentMethods = {
   bank_transfer: "Bank Transfer", cash: "Cash", online_transfer: "Online Transfer",
   e_wallet: "E-wallet", other: "Other",
 } as const;
-export const allPaymentMethods = { ...paymentMethods, card: "Card (legacy)", fpx: "FPX (legacy)" } as const;
+export const allPaymentMethods = { ...paymentMethods, card: "Card (legacy)", fpx: "FPX (legacy)", legacy_import: "Legacy Import" } as const;
 export const paymentKinds = { payment: "Payment", deposit: "Deposit", refund: "Refund", reversal: "Reversal" } as const;
 export const reviewLabels = { unverified: "Unverified", verified: "Verified", rejected: "Rejected" } as const;
-export const financialLabels = { pending: "Pending", partially_paid: "Partially Paid", paid: "Paid", refunded: "Refunded", unknown: "Unverified legacy payment" } as const;
+export const financialLabels = { pending: "Pending", open: "Open", partially_paid: "Partially Paid", paid: "Paid", refunded: "Refunded", unknown: "Unverified legacy payment" } as const;
 
 export type PaymentState = keyof typeof financialLabels;
 export type PaymentRecord = {
@@ -15,7 +15,7 @@ export type PaymentRecord = {
   kind: keyof typeof paymentKinds;
   amount: string;
   method: keyof typeof allPaymentMethods;
-  payment_date: string;
+  payment_date: string | null;
   reference: string | null;
   remarks: string | null;
   verification_status: keyof typeof reviewLabels;

@@ -14,7 +14,7 @@ export const headers = ("legacy_booking_id,source_sheet_row,register_row,custome
   + "pricing_policy,price_source_row,parking_fee_myr,departure_fee_myr,return_fee_myr,shuttle_fee_myr,discount_myr,agreed_price_myr,"
   + "review_flags").split(",");
 
-export function parseCsv(file) {
+export function readCsvRecords(file) {
   const input = new TextDecoder("utf-8", { fatal: true }).decode(file);
   const result = [];
   let values = [], value = "", state = "start";
@@ -36,6 +36,11 @@ export function parseCsv(file) {
   }
   if (state === "quoted") throw new Error("Unclosed CSV field at record " + (result.length + 1));
   if (state !== "start" || values.length) row();
+  return result;
+}
+
+export function parseCsv(file) {
+  const result = readCsvRecords(file);
   if (JSON.stringify(result.shift()) !== JSON.stringify(headers)) throw new Error("CSV header does not match the approved booking export");
   return result.map((row, index) => {
     if (row.length !== headers.length) throw new Error("Wrong column count at CSV record " + (index + 2));

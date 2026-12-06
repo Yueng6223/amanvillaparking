@@ -84,7 +84,7 @@ async function PaymentResults({ searchParams }: { searchParams: Promise<Query> }
             <Table headers={["Booking", "Date (MYT)", "Type", "Amount", "Method", "Reference", "Verification"]}
               rows={data.records.map(record => [
                 <Link key={record.id} href={"/admin/bookings/" + record.booking_id + "#payment-" + record.id} className="font-semibold text-teal-800 underline">{record.booking_reference ?? "View booking"}</Link>,
-                record.payment_date, paymentKinds[record.kind], formatMyr(record.amount), allPaymentMethods[record.method],
+                record.payment_date ?? "Date unknown", paymentKinds[record.kind], formatMyr(record.amount), allPaymentMethods[record.method],
                 record.reference ?? "—", <Badge key="status" tone={record.verification_status === "verified" && !record.is_reversed ? "teal" : "slate"}>
                   {record.is_reversed ? "Reversed" : reviewLabels[record.verification_status]}
                 </Badge>,

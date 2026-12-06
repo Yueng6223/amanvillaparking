@@ -207,7 +207,9 @@ export function DispatchEditor({ job, initial, closeHref, savedHref }: {
         {job.vehicle_warning && <p role="alert" className={warning}>{job.vehicle_warning}</p>}
         {!job.past && job.assignment_conflict && <p role="alert" className={warning}>{job.assignment_conflict}</p>}
         {!job.editable && <p className="text-sm text-slate-600">
-          {job.past ? "This trip is in the past. No dispatch is required." : "This trip is read-only in its current status."}
+          {job.past ? "This trip is in the past. No dispatch is required."
+            : job.legacy_review_state === "unverified" ? "Verify the legacy shuttle details in the booking before assigning resources."
+              : "This trip is read-only in its current status."}
         </p>}
         {canCheck && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 text-sm">
           <p className="font-medium text-slate-700" role="status">{checking ? "Checking availability…" : availability

@@ -411,6 +411,13 @@ test("production routes enforce authorization and private caching", { timeout: 3
     } else if (request.url === "/rest/v1/rpc/admin_booking_payments" && role === "admin") {
       response.end(JSON.stringify({ total: "85.00", received: "20.30", refunded: "0.00", net: "20.30", balance: "64.70", credit: "0.00",
         state: "partially_paid", records: [paymentRecord] }));
+    } else if (request.url === "/rest/v1/rpc/admin_legacy_import_history" && role === "admin") {
+      response.end("[]");
+    } else if (request.url === "/rest/v1/rpc/admin_preview_legacy_history" && role === "admin") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const input = JSON.parse(Buffer.concat(chunks).toString());
+      response.end(JSON.stringify({ rows: input.p_rows, cutoff: input.p_cutoff, reviewedAt: input.p_cutoff, checksum: "a".repeat(64) }));
     } else if (request.url === "/rest/v1/rpc/admin_list_payments" && role === "admin") {
       response.end(JSON.stringify({ total: 1, records: [paymentRecord] }));
     } else if (request.url === "/rest/v1/rpc/admin_vehicle_commitment_alerts" && role === "admin") {
@@ -726,6 +733,26 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.equal(admin.status, 200);
   assert.match(admin.headers.get("cache-control"), /private.*no-store/);
   assert.match(await admin.text(), /Review the MYR transaction ledger.*RM 20\.30/s);
+
+  const legacyEndpoint = "/api/admin/legacy-import";
+  assert.equal((await get(legacyEndpoint)).status, 401);
+  assert.equal((await get(legacyEndpoint, "driver")).status, 403);
+  assert.match((await get(legacyEndpoint, "admin")).headers.get("cache-control"), /private.*no-store/);
+  assert.match(await (await get("/admin/settings/legacy-import", "admin")).text(), /Legacy Booking Import.*Booking Register/s);
+  const legacyForm = new FormData();
+  legacyForm.set("mode", "preview");
+  legacyForm.set("register", new Blob([
+    "Booking ID,Form Timestamp,Customer Name,Contact Number,Vehicle Registration / Model,Parking Type,Check-in DateTime,Expected Check-out DateTime,Outbound Shuttle?,Return Shuttle?,Booking Status,No. of Bays\n"
+    + "AVP-9541,23-Oct-2026 10:00,Synthetic Fixture,+60123456789,FIX123 (Car),Covered,23-Oct-2026 10:00,24-Oct-2026 10:00,No,No,Parked,1",
+  ], { type: "text/csv" }), "fixture.csv");
+  const postLegacy = (role, from) => fetch(origin + legacyEndpoint, {
+    method: "POST", body: legacyForm, headers: { Origin: from, cookie: sessionCookie(role) },
+  });
+  assert.equal((await postLegacy("driver", origin)).status, 403);
+  assert.equal((await postLegacy("admin", "https://other.example.test")).status, 403);
+  const legacyResponse = await postLegacy("admin", origin);
+  assert.equal(legacyResponse.status, 200);
+  assert.equal((await legacyResponse.json()).rows[0].legacyId, "AVP-9541");
 
   const bookings = await get("/admin/bookings?sort=checkin", "admin");
   assert.equal(bookings.status, 200);

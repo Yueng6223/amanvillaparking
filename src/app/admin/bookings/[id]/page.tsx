@@ -92,7 +92,7 @@ function ShuttleOverview({ detail }: { detail: BookingDetail }) {
       {detail.jobs.map(job => (
         <section key={job.id} className="space-y-2 rounded-lg border border-slate-200 p-3 text-sm">
           <h3 className="font-semibold">{job.job_type === "departure" ? "Departure" : "Return"} · {
-            job.dispatch_past ? "Past · No dispatch required" : job.legacy_review_state === "unverified" ? "Legacy review required"
+            job.status === "completed" ? "Completed" : job.dispatch_past ? "Past · No dispatch required" : job.legacy_review_state === "unverified" ? "Legacy review required"
               : job.legacy_review_state === "historical" ? "Historical request" : job.status.replaceAll("_", " ")
           }</h3>
           <p>{job.pickup_location} to {job.destination}</p>

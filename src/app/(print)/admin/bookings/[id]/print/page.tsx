@@ -52,7 +52,7 @@ function PaymentBreakdown({ quote, legacy, hasShuttle, payment }: {
   const adjustment = payment?.total != null && quoteTotal != null ? cents(payment.total) - cents(quoteTotal) : 0;
   const count = (value: number, unit: string) => `${value} ${unit}${value === 1 ? "" : "s"}`;
   const parkingDetail = quote && <>{count(quote.days, "billable day")} × {count(quote.spaces, "vehicle")}
-    {quote.parkingGroups?.some(group => group.promotionId)
+    {quote.parkingGroups?.some(group => group.promotion)
       ? quote.parkingGroups.map(group => <span className="block" key={group.startsAt}>
         {group.promotion ?? "Standard rate"} · {count(group.days, "day")} at {formatMyr(group.rate)} per vehicle per day
       </span>)

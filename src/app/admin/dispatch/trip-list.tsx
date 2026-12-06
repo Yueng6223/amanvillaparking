@@ -12,6 +12,7 @@ export function StaffingBadge({ job }: { job: DispatchJob }) {
   if (job.status === "completed") return <Badge tone="teal">Completed</Badge>;
   if (job.status === "cancelled") return <Badge>Cancelled</Badge>;
   if (job.past) return <Badge>Past</Badge>;
+  if (job.legacy_review_state === "unverified") return <Badge tone="amber">Verify legacy details</Badge>;
   if (job.conflicts) return <Badge tone="red">Conflict</Badge>;
   if (job.fully_staffed) return <Badge tone="teal">Fully assigned</Badge>;
   return <Badge tone="amber">{job.assignment_count ? "Understaffed" : "Unassigned"}</Badge>;
