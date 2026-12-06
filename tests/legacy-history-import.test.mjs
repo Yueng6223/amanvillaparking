@@ -72,7 +72,8 @@ test("admin preview and apply calculate and protect historical booking records",
     grant usage on schema auth to authenticated;
   `);
   const migrations = new URL("../supabase/migrations/", import.meta.url);
-  for (const file of (await readdir(migrations)).filter(name => name.endsWith(".sql")).sort()) {
+  const referenceMigration = "202612060042_legacy_import_booking_references.sql";
+  for (const file of (await readdir(migrations)).filter(name => name.endsWith(".sql") && name !== referenceMigration).sort()) {
     await db.exec(await readFile(new URL(file, migrations), "utf8"));
   }
   const rows = async (sql, args) => (await db.query(sql, args)).rows;
@@ -168,4 +169,36 @@ test("admin preview and apply calculate and protect historical booking records",
     [JSON.stringify(items)])).fits;
   assert.equal(await feasible(trips.slice(0, 2)), true);
   assert.equal(await feasible(trips), false);
+
+  const earlier = await one("select id,reference from public.bookings where legacy_booking_id='AVP-0451'");
+  const manual = await one("select id,updated_at from public.bookings where legacy_booking_id='AVP-0452'");
+  await db.exec("set role authenticated");
+  await one("select public.admin_edit_booking_reference($1,$2,'999')",[manual.id,manual.updated_at]);
+  await db.exec("reset role");
+  await db.exec(await readFile(new URL(referenceMigration, migrations),"utf8"));
+  const repaired = await one("select id,reference from public.bookings where legacy_booking_id='AVP-0451'");
+  assert.deepEqual(repaired,{id:earlier.id,reference:"AVP-000451"});
+  assert.equal((await one("select booking_id from booking_private.booking_reference_claims where reference=$1",[earlier.reference])).booking_id,earlier.id);
+  assert.equal((await one("select reference from public.bookings where id=$1",[manual.id])).reference,"AVP-000999");
+  assert.equal((await one("select count(*)::int as n from public.shuttle_jobs where booking_id=$1",[earlier.id])).n,2);
+
+  await db.exec("set role authenticated");
+  const corrected = {...dataset[2],legacyId:"AVP-0455"};
+  const conflicting = {...corrected,legacyId:"AVP-0999"};
+  const duplicate = {...corrected,legacyId:"AVP-000455"};
+  assert.equal((await preview([conflicting])).rows[0].decision,"blocked");
+  assert.deepEqual((await preview([corrected,duplicate])).rows.map(row=>row.decision),["duplicate","duplicate"]);
+  const importCorrected = async () => {
+    const review = await preview([corrected]);
+    assert.equal(review.rows[0].bookingReference,"AVP-000455");
+    const { data } = await one("select public.admin_apply_legacy_history($1,$2,$3,$4,'fixture.csv',false,true) as data",
+      [JSON.stringify([corrected]),cutoff,review.reviewedAt,review.checksum]);
+    return data;
+  };
+  const newBatch = await importCorrected();
+  assert.equal(newBatch.inserted,1);
+  assert.equal((await one("select reference from public.bookings where legacy_booking_id='AVP-0455'")).reference,"AVP-000455");
+  await one("select public.admin_rollback_legacy_history($1::uuid,$1::uuid::text)",[newBatch.batch]);
+  assert.equal((await importCorrected()).inserted,1);
+  assert.equal((await one("select reference from public.bookings where legacy_booking_id='AVP-0455'")).reference,"AVP-000455");
 });

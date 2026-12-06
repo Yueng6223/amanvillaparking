@@ -111,13 +111,14 @@ function PreviewBooking({ row, fields, edits, change }: {
   return <details className="border-b border-slate-100 p-3">
     <summary className="cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-teal-700">
       <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="font-semibold">{row.legacyId || "CSV row " + row.row}</span><span>{row.name}</span>
+        <span className="font-semibold">{row.bookingReference || row.legacyId || "CSV row " + row.row}</span><span>{row.name}</span>
         <Badge tone={row.decision === "ready" ? "teal" : "amber"}>{decisions[row.decision]}</Badge>
         {row.status && <Badge>{labels[row.status]}</Badge>}
         {row.quote && <span className="font-semibold">{price(row.quote.total)}</span>}
       </span>
     </summary>
     <div className="mt-3 space-y-3 pl-2 text-sm">
+      {row.bookingReference && row.bookingReference !== row.legacyId && <p>Original CSV booking ID {row.legacyId}</p>}
       <p>{row.type ? parkingLabels[row.type] : "Parking type unknown"} · {row.quantity} bays · {displayDate(row.start)} to {displayDate(row.end)}</p>
       <p>{row.vehicles.map(vehicle => [vehicle.plate, vehicle.model].filter(Boolean).join(" ")).filter(Boolean).join(", ") || "No identified vehicles"}</p>
       <p>Source booking status {row.source.corrected.status || "—"} · Source payment status {row.source.corrected.paymentStatus || "—"}</p>

@@ -11,6 +11,7 @@ export type ImportLeg = {
   status?: "completed" | "pending" | "cancelled"; conflict?: boolean; unresolved?: boolean; driver?: string | null;
 };
 export type PreviewRow = {
+  bookingReference?: string;
   row: number; legacyId: string; name: string; type: "covered" | "uncovered" | null; quantity: number;
   start: string | null; end: string | null; vehicles: { plate: string | null; model: string | null }[];
   source: { corrected: Record<string, string> }; errors: string[]; warnings: string[];

@@ -129,6 +129,9 @@ export async function POST(request: Request) {
     p_rows: rows, p_cutoff: cutoff, p_reviewed_at: reviewedAt, p_checksum: checksum, p_file: filename,
     p_allow_subset: form.get("subset") === "on", p_acknowledge: form.get("acknowledge") === "on",
   });
+  if (error?.code === "23505" && error.message === "The CSV booking number is already reserved for another booking") {
+    return json({ error: "A CSV booking number was claimed after your preview. Run the dry run again." }, 409);
+  }
   if (error) return json({ error: ["LI001", "LI002"].includes(error.code) ? error.message
     : "The transaction could not be applied. No partial import was saved. Check the preview and try again." }, 409);
   refreshAdmin();

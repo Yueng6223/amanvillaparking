@@ -13,6 +13,8 @@ The register determines which bookings exist. Supplemental matching uses the leg
 
 The preview reports how many empty register template rows it skipped. A row containing customer details, booking dates, or custom notes remains available for validation.
 
+The number in the CSV booking ID becomes the displayed booking reference, padded to at least six digits. For example, `AVP-0212` becomes `AVP-000212`. The original CSV ID stays searchable. A reference already reserved for another booking blocks that row in the preview.
+
 ## How the import is priced
 
 - Parking uses full 24-hour periods from check-in, rounded up once. Each period uses the rate for its local start date. October 2026 is RM8 covered and RM5 uncovered. December 2026 is RM10 covered and RM7 uncovered. Other dates use RM10 covered and RM8 uncovered. Amounts are multiplied by booked bays.
@@ -31,7 +33,7 @@ The preview reports how many empty register template rows it skipped. A row cont
 ## Staging procedure
 
 1. Push the reviewed commit to GitHub. If the branch uses `[skip render]`, deploy that commit to the staging Render service manually after applying the staging migration.
-2. Confirm staging Render points to the staging Supabase project. Verify the project reference in Supabase before applying pending migrations through `202612060041_bound_legacy_import_fleet_preview.sql`, in order. Replace `STAGING_PROJECT_REF` in the commands below with that verified reference. If the project has manually applied migrations, reconcile the verified migration history first. Avoid rerunning migrations already reflected in that database.
+2. Confirm staging Render points to the staging Supabase project. Verify the project reference in Supabase before applying pending migrations through `202612060042_legacy_import_booking_references.sql`, in order. Replace `STAGING_PROJECT_REF` in the commands below with that verified reference. If the project has manually applied migrations, reconcile the verified migration history first. Avoid rerunning migrations already reflected in that database.
 
    ```powershell
    npm exec -- supabase db push --dry-run --skip-vault --remote=STAGING_PROJECT_REF
@@ -48,7 +50,7 @@ The preview reports how many empty register template rows it skipped. A row cont
 ## Production and final import
 
 1. Complete staging verification with a matching schema and retain the signed-off preview totals. Schedule the rollout and take a production Supabase backup.
-2. Verify the production project identifier and migration history. Apply any pending migrations through version 041 in order, and deploy the reviewed commit to production Render.
+2. Verify the production project identifier and migration history. Apply any pending migrations through version 042 in order, and deploy the reviewed commit to production Render. Migration 042 also corrects the displayed reference on earlier version-40 imports where the padded reference can be claimed safely. Existing UUIDs, search aliases, manual reference edits, and claims owned by another booking remain intact. Reference changes appear in the booking audit history and count as edits for the existing batch rollback guard.
 
    ```powershell
    npm exec -- supabase db push --dry-run --skip-vault --remote=PRODUCTION_PROJECT_REF
@@ -56,6 +58,21 @@ The preview reports how many empty register template rows it skipped. A row cont
    ```
 3. Export the latest source files again. Confirm the production MYT cutoff. An authorized administrator runs **Run dry run** and reconciles blocked and changed rows, warnings, completed totals, open balances, current parking and upcoming operations.
 4. Review the ready and excluded counts. The authorized administrator types **IMPORT** and starts the import. Save the batch ID and validation report securely. After import, check all four operational views and confirm the ledger's undisclosed historical dates remain blank.
+
+## Verify imported booking references
+
+After migration 042, you can review any previously imported booking that still has a different displayed reference. Run this read-only query in Supabase SQL Editor.
+
+```sql
+select b.legacy_booking_id as csv_booking_id, b.reference as current_reference,
+       expected.reference as padded_reference
+from public.bookings b
+join public.legacy_import_batches batch on batch.id = b.legacy_batch_id
+cross join lateral (select booking_private.format_booking_reference(
+  booking_private.legacy_reference_number(b.legacy_booking_id)) as reference) expected
+where batch.version >= 40 and b.reference is distinct from expected.reference
+order by b.legacy_booking_id;
+```
 
 ## Production rollback
 
