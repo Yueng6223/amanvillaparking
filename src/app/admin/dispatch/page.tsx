@@ -215,7 +215,7 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
             <TripList jobs={upcomingRows} reports={reports} now={now} jobHref={jobHref}
               empty={lastPage > 1 ? "No upcoming trips on this page." : "No upcoming trips."} />
             {!!closedRows.length && <details className="space-y-2" open={closedRows.some(row => row.id === selected) || undefined}>
-              <summary className="w-fit cursor-pointer text-sm font-medium text-teal-800 underline">Completed and cancelled trips ({closedRows.length})</summary>
+              <summary className="w-fit cursor-pointer text-sm font-medium text-teal-800 underline">Past, completed and cancelled trips ({closedRows.length})</summary>
               <TripList jobs={closedRows} reports={reports} now={now} jobHref={jobHref} empty="" />
             </details>}
           </section>}

@@ -105,6 +105,21 @@ test("validates independent shuttle legs and ignores disabled shuttle fields", (
   assert.deepEqual(validateBooking(input, now, false, [unrelatedRoute]), { ok: false, error: "return" });
 });
 
+test("identifies a shuttle pickup outside the parking period and accepts exact boundaries", () => {
+  const input = form();
+  for (const [key, value] of Object.entries({
+    departure: "yes", departureDestination: "t2", departurePickup: "2026-02-01T08:00",
+    departurePassengers: "4", departureSuitcases: "2", departureTransferPreference: "together",
+    return: "yes", returnOrigin: "t2", returnPickup: "2026-02-05T21:30",
+    returnPassengers: "4", returnSuitcases: "2", returnTransferPreference: "together",
+  })) input.set(key, value);
+  assert.deepEqual(validateBooking(input, now, false, routes), { ok: false, error: "departurePickupOutsideParking" });
+  input.set("departurePickup", "2026-02-01T09:00");
+  assert.deepEqual(validateBooking(input, now, false, routes), { ok: false, error: "returnPickupOutsideParking" });
+  input.set("returnPickup", "2026-02-05T21:00");
+  assert.equal(validateBooking(input, now, false, routes).ok, true);
+});
+
 test("accepts an optional departure flight number", () => {
   const input = form();
   for (const [key, value] of Object.entries({

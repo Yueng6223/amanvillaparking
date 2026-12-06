@@ -21,6 +21,7 @@ export type BookingQuote = {
   percentage: string; discount: string; departure: string | null; returning: string | null; total: string;
   departureRouteId?: string | null; returnRouteId?: string | null;
   departureShuttle?: ShuttleQuote | null; returnShuttle?: ShuttleQuote | null;
+  shuttlePricingPending?: boolean;
   billingMethod?: "calendar_day" | "rounded_24_hour";
   pricingVersion?: 2;
   parkingStart?: string; parkingEnd?: string;

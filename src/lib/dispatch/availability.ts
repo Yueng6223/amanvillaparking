@@ -32,8 +32,11 @@ export async function dispatchAvailability(client: SupabaseClient, job: Dispatch
       id: vehicle.id, name: vehicle.name, seats: vehicle.passenger_capacity, luggage: vehicle.large_suitcase_capacity,
       smallLuggage: vehicle.small_suitcase_capacity,
     }] : []);
-  const recommendation = recommendVehicles(vehicles, resources.drivers.filter(item => !item.issue).length, passengers, suitcases, smallSuitcases);
+  const minimumVehicles = job.confirmed_vehicle_count ?? 1;
+  const recommendation = recommendVehicles(vehicles, resources.drivers.filter(item => !item.issue).length,
+    passengers, suitcases, smallSuitcases, minimumVehicles);
   const suggestedVehicles = recommendation.choices.length || recommendation.availableDrivers >= recommendation.availableVehicles
-    ? recommendation.choices : recommendVehicles(vehicles, recommendation.availableVehicles, passengers, suitcases, smallSuitcases).choices;
+    ? recommendation.choices : recommendVehicles(vehicles, recommendation.availableVehicles,
+      passengers, suitcases, smallSuitcases, minimumVehicles).choices;
   return { result: { interval, resources, passengers, suitcases, smallSuitcases, recommendation, suggestedVehicles } };
 }

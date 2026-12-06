@@ -40,6 +40,11 @@ function isSpam(form: FormData) {
   return form.get("website") !== null && form.get("website") !== "";
 }
 
+function reviewFailure(stage: "check_guest_parking" | "preview_booking_quote" | "setup", code?: string) {
+  console.error("Guest booking review failed", { stage, code: code || "unknown" });
+  return { ok: false, error: code === "57014" ? "reviewTimeout" : "reviewUnavailable" } as const;
+}
+
 export async function reviewBooking(form: FormData) {
   if (isSpam(form)) return { ok: false, error: "invalid" } as const;
   const result = validateBooking(form, Date.now(), false, await bookingRoutes(form));
@@ -51,23 +56,23 @@ export async function reviewBooking(form: FormData) {
       p_type: booking.type, p_start: booking.start, p_end: booking.end,
       p_spaces: booking.vehicles.length, p_rate_key: await rateKey(),
     });
-    if (checkError) return { ok: false, error: "unavailable" } as const;
+    if (checkError) return reviewFailure("check_guest_parking", checkError.code);
     if (check?.status === "limited") return { ok: false, error: "limited" } as const;
     if (check?.available === false) return { ok: false, error: "capacity" } as const;
+    if (check?.available !== true) return reviewFailure("check_guest_parking");
     const { data, error } = await client.rpc("preview_booking_quote", {
       p_type: booking.type, p_start: booking.start, p_end: booking.end, p_spaces: booking.vehicles.length,
-      p_departure_route: booking.departure?.routeId ?? null, p_return_route: booking.return?.routeId ?? null, p_customer: true,
-      p_departure_demand: shuttlePayload(booking.departure), p_return_demand: shuttlePayload(booking.return),
+      p_departure_route: null, p_return_route: null, p_customer: true,
     });
     if (error?.code === "PR001") return { ok: false, error: "pricing" } as const;
-    if (error?.code === "PR005") return { ok: false, error: "routeFare" } as const;
-    if (error?.code === "PR006") return { ok: false, error: "shuttleCapacity" } as const;
-    if (error?.code === "TR001") return { ok: false, error: "transfer" } as const;
-    if (error || !data?.quote) return { ok: false, error: "unavailable" } as const;
-    if (!data.available) return { ok: false, error: "capacity" } as const;
-    return { ok: true, booking, quote: data.quote as BookingQuote, available: true } as const;
+    if (error || !data?.quote) return reviewFailure("preview_booking_quote", error?.code);
+    if (data.available === false) return { ok: false, error: "capacity" } as const;
+    if (data.available !== true) return reviewFailure("preview_booking_quote");
+    const quote: BookingQuote = data.quote;
+    if (booking.departure || booking.return) quote.shuttlePricingPending = true;
+    return { ok: true, booking, quote } as const;
   } catch {
-    return { ok: false, error: "unavailable" } as const;
+    return reviewFailure("setup");
   }
 }
 
@@ -86,8 +91,6 @@ export async function submitBooking(form: FormData, reviewedQuote: BookingQuote)
     });
     if (error?.code === "AV001") return { ok: false, error: "capacity" } as const;
     if (error?.code === "PR001") return { ok: false, error: "pricing" } as const;
-    if (error?.code === "PR005") return { ok: false, error: "routeFare" } as const;
-    if (error?.code === "PR006") return { ok: false, error: "shuttleCapacity" } as const;
     if (error?.code === "TR001") return { ok: false, error: "transfer" } as const;
     if (error?.code === "PR002") return { ok: false, error: "quoteChanged" } as const;
     if (error) console.error("Guest booking submission failed", { code: error.code });

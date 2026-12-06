@@ -48,7 +48,7 @@ export function DispatchEditor({ job, initial, closeHref, savedHref }: {
     && job.legacy_review_state !== "unverified" && job.legacy_review_state !== "historical";
   const dirty = original !== pairValues(pairs) || override || !!reason || allowIncomplete;
   const plannedVehicleCount = job.vehicle_plan?.length ?? 0;
-  const required = plannedVehicleCount || availability?.suggestedVehicles.length || null;
+  const required = job.confirmed_vehicle_count ?? (plannedVehicleCount || availability?.suggestedVehicles.length || null);
   const intervalStart = availability?.interval.start ?? job.dispatch_start;
   const intervalEnd = availability?.interval.end ?? job.dispatch_end;
   const estimatedMinutes = intervalStart && intervalEnd ? Math.ceil((Date.parse(intervalEnd) - Date.parse(intervalStart)) / 60_000) : null;
@@ -76,7 +76,8 @@ export function DispatchEditor({ job, initial, closeHref, savedHref }: {
   });
   const shortage = !!availability && pairs.length > 0 && !missingVehicle && !resourceProblems.length && (
     capacities.seats < availability.passengers || capacities.large < availability.suitcases || capacities.small < availability.smallSuitcases);
-  const incomplete = !pairs.length || missingDriver;
+  const belowConfirmed = pairs.length < (job.confirmed_vehicle_count ?? 0);
+  const incomplete = !pairs.length || missingDriver || belowConfirmed;
   const pending = checking || saving || closing;
   const valid = canCheck && !!availability && !missingVehicle && !duplicates && !resourceProblems.length
     && (!incomplete || allowIncomplete) && (!shortage || (override && !!reason.trim()));
@@ -166,7 +167,8 @@ export function DispatchEditor({ job, initial, closeHref, savedHref }: {
   const status = saving ? "Saving assignment…" : checking ? "Checking availability…" : stale ? "Trip changed. Reopen to continue."
     : !availability ? "Availability not verified" : valid ? incomplete ? "Ready to save without full staffing" : "Ready to save"
       : resourceProblems.length || duplicates ? "Resolve assignment conflicts" : missingVehicle ? "Select a vehicle for each pair"
-        : incomplete && !allowIncomplete ? "Select a driver for each pair" : "Review the capacity warning";
+        : belowConfirmed && !allowIncomplete ? "Add pairs to meet the confirmed vehicle count"
+          : incomplete && !allowIncomplete ? "Select a driver for each pair" : "Review the capacity warning";
 
   return <dialog ref={dialog} id="dispatch-editor" aria-labelledby="dispatch-editor-title"
     onCancel={event => { event.preventDefault(); if (confirmClose()) close(closeHref); }}
@@ -197,14 +199,16 @@ export function DispatchEditor({ job, initial, closeHref, savedHref }: {
           <li>Passengers <strong>{job.passengers ?? "Unknown"}</strong></li>
           <li>Large luggage <strong>{job.suitcases ?? "Unknown"}</strong></li>
           <li>Small luggage <strong>{job.small_suitcases ?? "Unknown"}</strong></li>
-          <li>Required vehicles <strong>{required ?? "Undetermined"}</strong></li>
+          <li>{job.confirmed_vehicle_count != null ? "Vehicles confirmed" : "Required vehicles"} <strong>{required ?? "Undetermined"}</strong></li>
         </ul>
 
         {checkError && <p role="alert" className={warning}>{checkError}</p>}
         {stale && !closing && <p role="alert" className={warning}>This trip changed. Close and reopen it to get the latest assignments.</p>}
         {job.vehicle_warning && <p role="alert" className={warning}>{job.vehicle_warning}</p>}
-        {job.assignment_conflict && <p role="alert" className={warning}>{job.assignment_conflict}</p>}
-        {!job.editable && <p className="text-sm text-slate-600">This trip is read-only in its current status.</p>}
+        {!job.past && job.assignment_conflict && <p role="alert" className={warning}>{job.assignment_conflict}</p>}
+        {!job.editable && <p className="text-sm text-slate-600">
+          {job.past ? "This trip is in the past. No dispatch is required." : "This trip is read-only in its current status."}
+        </p>}
         {canCheck && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 text-sm">
           <p className="font-medium text-slate-700" role="status">{checking ? "Checking availability…" : availability
             ? `${availability.recommendation.availableDrivers} available drivers · ${availability.recommendation.availableVehicles} available vehicles`
@@ -275,7 +279,8 @@ export function DispatchEditor({ job, initial, closeHref, savedHref }: {
               <ul>{[...drivers, ...vehicles].filter(resource => resource.issue).map(resource =>
                 <li key={resource.id}>{resource.name} · {resource.issue && resourceIssues[resource.issue]}</li>)}</ul>
               {incomplete && <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={allowIncomplete} disabled={pending || stale}
-                onChange={event => setAllowIncomplete(event.target.checked)} />{pairs.length ? "Save these vehicles without all drivers" : "Save the schedule without assignments"}</label>}
+                onChange={event => setAllowIncomplete(event.target.checked)} />{belowConfirmed ? "Save as partially staffed"
+                  : pairs.length ? "Save these vehicles without all drivers" : "Save the schedule without assignments"}</label>}
             </>}
           </div>
         </details>

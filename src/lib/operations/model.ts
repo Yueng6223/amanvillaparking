@@ -24,6 +24,7 @@ export type DailyEvent = {
   id: string; reference: string | null; at: string; ends: string | null; detail: string | null;
   scheduled_at: string | null; requested_at: string | null;
   extra: string | null; editable: boolean | null; fully_staffed: boolean | null; conflict: boolean | null;
+  past?: boolean | null;
 };
 
 export type TimelineEntry = {

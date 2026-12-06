@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { DispatchJob } from "./model";
+import { dispatchFilters, type DispatchJob } from "./model";
 
 export type TripReport = { kind: "delay" | "problem"; description: string; created_at: string; assignment_id: string };
 
@@ -35,7 +35,7 @@ export async function readDispatchBoard(client: SupabaseClient, from: string, to
 }
 
 export function isOpenTrip(job: DispatchJob) {
-  return job.status === "draft" || job.status === "scheduled" || job.status === "in_transit";
+  return !job.past && (job.status === "draft" || job.status === "scheduled" || job.status === "in_transit");
 }
 
 export function tripNeedsAttention(job: DispatchJob, report: TripReport | undefined, now: number) {
@@ -43,6 +43,7 @@ export function tripNeedsAttention(job: DispatchJob, report: TripReport | undefi
 }
 
 export function matchesDispatchFilter(job: DispatchJob, filter: string) {
+  if (job.past && Object.hasOwn(dispatchFilters, filter)) return false;
   switch (filter) {
     case "assigned": return job.assignment_count > 0;
     case "unassigned": return job.assignment_count === 0;
@@ -58,7 +59,7 @@ export function upcomingTrips(jobs: DispatchJob[], reports: Map<string, TripRepo
 }
 
 export function tripOverdue(job: DispatchJob, now: number) {
-  return job.status === "in_transit" && !!job.expected_end_at && Date.parse(job.expected_end_at) <= now;
+  return isOpenTrip(job) && job.status === "in_transit" && !!job.expected_end_at && Date.parse(job.expected_end_at) <= now;
 }
 
 export async function readTripReports(client: SupabaseClient, jobs: DispatchJob[]) {

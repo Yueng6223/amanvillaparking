@@ -23,10 +23,12 @@ export type DispatchJob = {
   small_suitcases?: number | null; small_luggage?: number;
   legacy_review_state?: "unverified" | "historical" | "verified" | null;
   fully_staffed: boolean; conflicts: boolean; assignment_conflict: string | null; editable: boolean; pairs: DispatchPair[];
+  past?: boolean;
   dispatch_start?: string | null;
   dispatch_end?: string | null;
   vehicle_warning?: string | null;
   quoted_vehicle_count?: number | null;
+  confirmed_vehicle_count?: number | null;
   vehicle_plan?: { id: string; name: string; profile: string; profileId: string; passengers: number; large: number; small: number }[];
   issues?: { id: string; kind: "delay" | "problem"; description: string; created_at: string; driver: string | null }[];
 };

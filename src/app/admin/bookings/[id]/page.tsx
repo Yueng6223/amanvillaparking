@@ -15,6 +15,7 @@ import { activeShuttleRoutes, savedShuttleRoutes } from "@/lib/booking/route-cat
 import { transferLabel } from "@/lib/booking/transfers";
 import { BookingEditor, BookingOperations } from "../editor";
 import { LegacyBookingReview, type LegacyReview } from "../legacy-review";
+import { BookingRecordActions } from "../record-actions";
 
 export const metadata: Metadata = { title: "Booking Details | AmanVilla Parking" };
 
@@ -36,6 +37,7 @@ function activity(entry: BookingDetail["history"][number]) {
   }
   if (entry.action === "insert") return "Added";
   if (entry.action === "delete") return "Removed";
+  if (entry.table_name === "bookings" && next?.reference !== previous?.reference) return "Booking number changed";
   if (entry.table_name === "bookings" && next?.total_amount_myr !== previous?.total_amount_myr) return "Booking total changed";
   if (next?.rejected_at && !previous?.rejected_at) return "Rejected";
   if (next?.checked_out_at && !previous?.checked_out_at) return "Checked out";
@@ -90,7 +92,8 @@ function ShuttleOverview({ detail }: { detail: BookingDetail }) {
       {detail.jobs.map(job => (
         <section key={job.id} className="space-y-2 rounded-lg border border-slate-200 p-3 text-sm">
           <h3 className="font-semibold">{job.job_type === "departure" ? "Departure" : "Return"} · {
-            job.legacy_review_state === "unverified" ? "Legacy review required" : job.legacy_review_state === "historical" ? "Historical request" : job.status.replaceAll("_", " ")
+            job.dispatch_past ? "Past · No dispatch required" : job.legacy_review_state === "unverified" ? "Legacy review required"
+              : job.legacy_review_state === "historical" ? "Historical request" : job.status.replaceAll("_", " ")
           }</h3>
           <p>{job.pickup_location} to {job.destination}</p>
           <p>Transfer arrangement · {transferLabel(job.transfer_preference, job.job_type)}</p>
@@ -100,15 +103,16 @@ function ShuttleOverview({ detail }: { detail: BookingDetail }) {
             ? "See the legacy review for the original passenger and luggage details."
             : <>{job.requested_passengers ?? detail.booking.passenger_count} passengers · {job.requested_large_suitcases ?? detail.booking.large_suitcase_count} large suitcases · {job.requested_small_suitcases ?? 0} small suitcases</>}</p>
           <p>Assigned shuttle vehicles: {new Set(job.assignments.filter(assignment => !assignment.released_at && assignment.vehicle_id).map(assignment => assignment.vehicle_id)).size}</p>
+          {job.confirmed_vehicle_count != null && <p>Vehicles confirmed: {job.confirmed_vehicle_count}</p>}
           {job.flight_number && <p>Flight {job.flight_number}</p>}
           {job.notes && <p className="whitespace-pre-wrap break-words">{job.notes}</p>}
-          {job.assignment_conflict && <p role="alert" className="rounded bg-amber-50 p-2 text-amber-950">{job.assignment_conflict}</p>}
+          {!job.dispatch_past && job.assignment_conflict && <p role="alert" className="rounded bg-amber-50 p-2 text-amber-950">{job.assignment_conflict}</p>}
           {job.assignments.length ? <ul className="space-y-1 border-t border-slate-200 pt-2">
             {job.assignments.map(assignment => (
               <li key={assignment.id}>
                 Driver {assignment.driver_name ?? "—"} · Vehicle {assignment.vehicle_plate ?? "—"}
-                {assignment.driver_issue && <p className="font-medium text-amber-900">Driver needs reassignment · {resourceIssues[assignment.driver_issue]}</p>}
-                {assignment.vehicle_issue && <p className="font-medium text-amber-900">Vehicle needs reassignment · {resourceIssues[assignment.vehicle_issue]}</p>}
+                {!job.dispatch_past && assignment.driver_issue && <p className="font-medium text-amber-900">Driver needs reassignment · {resourceIssues[assignment.driver_issue]}</p>}
+                {!job.dispatch_past && assignment.vehicle_issue && <p className="font-medium text-amber-900">Vehicle needs reassignment · {resourceIssues[assignment.vehicle_issue]}</p>}
                 {assignment.released_at && <span className="text-slate-500"> · Pickup {displayDate(assignment.scheduled_pickup_at)} · Released {displayDate(assignment.released_at)}</span>}
               </li>
             ))}
@@ -168,15 +172,18 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
     <>
       {back}
       <PageHeader title={booking.reference ?? "Booking details"} description="Dates and times are shown in Malaysia time."
-        action={<Link href={basePath + "/" + booking.id + "/print"} prefetch={false}
-          className="self-start rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-teal-800">
-          Print / Save as PDF
-        </Link>} />
+        action={<div className="flex flex-wrap gap-2">
+          <Link href={basePath + "/" + booking.id + "/print"} prefetch={false}
+            className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-teal-800">
+            Print / Save as PDF
+          </Link>
+          {booking.reference && <BookingRecordActions key={booking.updated_at} id={booking.id} version={booking.updated_at} reference={booking.reference} />}
+        </div>} />
       <div className="space-y-4">
         <BookingOverview detail={detail} originalNotes={legacyReview?.source.raw.customer_notes} />
         {legacyReview && <LegacyBookingReview detail={detail} review={legacyReview} now={Date.parse(legacyReview.evaluated_at)} capacityReview={legacyReview.capacity_review} />}
         {legacy?.error && <p role="alert">Legacy review information could not be loaded.</p>}
-        <BookingOperations detail={{ booking, staffing: detail.staffing }} quote={latestQuote?.quote} key={"actions-" + booking.updated_at} />
+        <BookingOperations detail={{ booking, jobs: detail.jobs }} quote={latestQuote?.quote} key={"actions-" + booking.updated_at} />
         <ShuttleOverview detail={detail} />
         {latestQuote && <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
           <h2 className="font-semibold">Saved booking quote</h2>

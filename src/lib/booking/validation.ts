@@ -10,7 +10,8 @@ export function isBookingShuttleRoute(route: ShuttleRoute, direction: "departure
   return route.is_active !== false && (direction === "departure" ? route.origin : route.destination).name === parkingShuttleLocation;
 }
 
-type ErrorCode = "customer" | "primaryPhone" | "secondaryPhone" | "duplicatePhone" | "parking" | "vehicles" | "departure" | "return" | "transfer" | "order" | "terms" | "invalid";
+type ErrorCode = "customer" | "primaryPhone" | "secondaryPhone" | "duplicatePhone" | "parking" | "vehicles" | "departure" | "return"
+  | "departurePickupOutsideParking" | "returnPickupOutsideParking" | "transfer" | "order" | "terms" | "invalid";
 type Shuttle = { routeId: string; origin: string; destination: string; estimatedEnd: string; pickup: string; passengers: number; suitcases: number; smallSuitcases: number; flight: string | null; notes: string | null; transferPreference?: TransferPreference };
 
 class InputError extends Error {
@@ -89,11 +90,12 @@ function shuttle(form: FormData, direction: "departure" | "return", start: strin
   const smallSuitcases = integer(form.has(direction + "SmallSuitcases") ? text(form, direction + "SmallSuitcases") : "0", 0, 100);
   const flight = text(form, direction + "Flight").toUpperCase().replaceAll(" ", "");
   const notes = text(form, direction + "Notes");
-  if (choice !== "yes" || !route || !pickup || pickup < start || pickup > end
+  if (choice !== "yes" || !route || !pickup
     || passengers === null || suitcases === null || smallSuitcases === null || notes.length > 500
     || (flight && !/^[A-Z0-9]{2,3}\d{1,4}[A-Z]?$/.test(flight))) {
     throw new InputError(direction);
   }
+  if (pickup < start || pickup > end) throw new InputError(`${direction}PickupOutsideParking`);
   return {
     routeId: route.id, origin: route.origin.name, destination: route.destination.name,
     estimatedEnd: new Date(Date.parse(pickup) + route.estimated_duration_minutes * 60000).toISOString(),

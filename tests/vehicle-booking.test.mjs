@@ -79,7 +79,9 @@ test("vehicle-only quoting and reservations work independently of driver staffin
 
   async function submit(day, index, departure = { ...request(at(day)), routeId: outbound, transferPreference: "together" }, returning = null) {
     await role("service_role");
-    const approved = await quote(day, returning, departure);
+    const [{ quote: parking }] = await rows(
+      "select public.preview_booking_quote('covered',$1,$2,1,null,null,true,false)->'quote' as quote", [start(day), end(day)]);
+    const approved = { ...parking, shuttlePricingPending: true };
     const [{ receipt }] = await rows("select public.submit_guest_booking(gen_random_uuid(),$1,$2,$2) as receipt", [JSON.stringify({
       name: "Vehicle-only fixture", phone: "+6012345600" + index, type: "covered", start: start(day), end: end(day),
       vehicles: [{ plate: "VEH10" + index, model: "Car" }],
@@ -89,12 +91,16 @@ test("vehicle-only quoting and reservations work independently of driver staffin
     await role("authenticated");
     return (await rows("select id, updated_at from public.bookings where reference=$1", [receipt.reference]))[0];
   }
-  const confirm = (booking, approved = null) => rows("select public.admin_confirm_with_vehicle_quote($1,$2,$3)",
-    [booking.id, booking.updated_at, approved && JSON.stringify(approved)]);
+  const confirm = (booking, approved = null, counts = { departure: 1 }) => rows("select public.admin_confirm_with_vehicle_quote($1,$2,$3,$4)",
+    [booking.id, booking.updated_at, approved && JSON.stringify(approved), JSON.stringify(counts)]);
+  const reviewConfirmation = async (booking, counts) => (await rows(
+    "select public.admin_preview_vehicle_confirmation($1,$2,$3) as quote", [booking.id, booking.updated_at, JSON.stringify(counts)]))[0].quote;
+  const confirmWithReview = async (booking, counts = { departure: 1 }) => confirm(booking, await reviewConfirmation(booking, counts), counts);
   const first = await submit("03", 1);
   const second = await submit("03", 2);
   assert.equal((await estimate(at("03"))).charge, "30.00");
-  await confirm(first);
+  await assert.rejects(confirm(first), { code: "PR002" });
+  await confirmWithReview(first);
   await assert.rejects(estimate(at("03")), { code: "PR006" });
   await assert.rejects(confirm(second), { code: "PR006" });
   const [{ detail }] = await rows("select public.admin_booking_detail($1) as detail", [first.id]);
@@ -124,7 +130,7 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   assert.deepEqual(await estimate(at("05")), noHours);
   await rows("select public.admin_save_resource_block('driver',$1,null,$2,$3,'Leave',false)", [driver, start("05"), end("05")]);
   assert.deepEqual(await estimate(at("05")), noHours);
-  await confirm(await submit("05", 4));
+  await confirmWithReview(await submit("05", 4));
   const [{ total }] = await rows("select total_amount_myr::text as total from public.bookings where id=$1", [first.id]);
   assert.equal(total, "40.00");
 
@@ -133,10 +139,10 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   await rows("select public.admin_save_resource_block('vehicle',$1,null,$2,$3,'Maintenance',false)", [fleet.A, start("06"), end("06")]);
   await rows("select public.admin_save_resource_block('vehicle',$1,null,$2,$3,'Unavailable',false)", [fleet.N, start("06"), end("06")]);
   assert.equal((await estimate(at("06"))).charge, "60.00");
-  await assert.rejects(confirm(changed), { code: "PR002" });
-  const [{ quote: amendment }] = await rows("select public.admin_preview_vehicle_confirmation($1,$2) as quote", [changed.id, changed.updated_at]);
+  await assert.rejects(confirm(changed), { code: "PR006" });
+  const amendment = await reviewConfirmation(changed, { departure: 2 });
   assert.equal(amendment.departure, "60.00");
-  await confirm(changed, amendment);
+  await confirm(changed, amendment, { departure: 2 });
   assert.equal((await rows("select count(*)::integer as n from public.booking_price_snapshots where booking_id=$1", [changed.id]))[0].n, 2);
 
   const group = { ...request(at("08")), routeId: outbound, suitcases: 4, smallSuitcases: 2, transferPreference: "together" };
@@ -159,10 +165,23 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   const [{ job: dispatched }] = await rows("select public.admin_dispatch_job($1) as job", [pending.jobs[0].id]);
   assert.equal(dispatched.transfer_preference, "airport_dropoff_first");
   assert.equal(dispatched.passengers, 1);
+  const selectedCounts = { departure: 2, return: 1 };
+  const selectedQuote = await reviewConfirmation(separateBooking, selectedCounts);
+  assert.equal(selectedQuote.total, "100.00");
+  await assert.rejects(confirm(separateBooking, selectedQuote, { departure: 1, return: 1 }), { code: "PR002" });
+  await confirm(separateBooking, selectedQuote, selectedCounts);
+  const [{ job: dispatchPlan }] = await rows("select public.admin_dispatch_job($1) as job", [dispatched.id]);
+  assert.equal(dispatchPlan.confirmed_vehicle_count, 2);
+  assert.equal(dispatchPlan.vehicle_plan.length, 2);
+  await rows("select public.admin_save_dispatch($1,$2,$3,null)", [dispatchPlan.id, dispatchPlan.version,
+    JSON.stringify([{ vehicle_id: fleet.A, driver_id: driver }])]);
+  const [{ job: partiallyStaffed }] = await rows("select public.admin_dispatch_job_core($1) as job", [dispatched.id]);
+  assert.equal(partiallyStaffed.assignment_count, 1);
+  assert.equal(partiallyStaffed.fully_staffed, false);
 
   const groupLater = { ...group, pickup: at("09") };
   const amendable = await submit("09", 7, groupLater);
-  await confirm(amendable);
+  await confirmWithReview(amendable, { departure: 2 });
   const [{ detail: confirmed }] = await rows("select public.admin_booking_detail($1) as detail", [amendable.id]);
   const edit = {
     name: "Vehicle-only fixture", phone: "+60123456007", type: "covered", start: start("09"), end: end("09"),
@@ -172,13 +191,13 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   };
   const revision = (await rows("select public.preview_admin_booking_revision($1,$2,$3) as quote",
     [amendable.id, confirmed.booking.updated_at, JSON.stringify(edit)]))[0].quote;
-  assert.equal(revision.departure, "30.00");
+  assert.equal(revision.departure, "60.00");
   const amend = data => rows("select public.admin_save_booking($1,$2,$3)", [amendable.id, confirmed.booking.updated_at, JSON.stringify(data)]);
   await assert.rejects(amend(edit), { code: "PR002" });
   const snapshots = () => rows("select quote->>'departure' as charge from public.booking_price_snapshots where booking_id=$1 order by revision", [amendable.id]);
-  assert.deepEqual(await snapshots(), [{ charge: "60.00" }]);
+  assert.deepEqual(await snapshots(), [{ charge: null }, { charge: "60.00" }]);
   await amend({ ...edit, reviewedQuote: revision });
-  assert.deepEqual(await snapshots(), [{ charge: "60.00" }, { charge: "30.00" }]);
+  assert.deepEqual(await snapshots(), [{ charge: null }, { charge: "60.00" }, { charge: "60.00" }]);
   const [{ detail: amended }] = await rows("select public.admin_booking_detail($1) as detail", [amendable.id]);
   assert.equal(amended.jobs[0].transfer_preference, "airport_dropoff_first");
   assert.equal(amended.jobs[0].requested_passengers, 1);

@@ -54,3 +54,12 @@ test("editing retains saved assignments and a new draft skips unavailable reserv
   ]);
   assert.deepEqual(draftPairs({ pairs: [], vehicle_plan }, availability).map(row => row.vehicleId), ["available-van", ""]);
 });
+
+test("the confirmed count sets the minimum recommendation and draft size", () => {
+  const vehicles = [{ id: "van", name: "Van", seats: 8, luggage: 4 }, { id: "car", name: "Car", seats: 4, luggage: 2 }];
+  const suggestedVehicles = recommendVehicles(vehicles, 2, 4, 2, 0, 2).choices;
+  assert.equal(suggestedVehicles.length, 2);
+  assert.equal(recommendVehicles(vehicles, 1, 4, 2, 0, 2).choices.length, 0);
+  assert.deepEqual(draftPairs({ pairs: [], confirmed_vehicle_count: 2 }, { suggestedVehicles: vehicles.slice(0, 1) })
+    .map(pair => pair.vehicleId), ["van", ""]);
+});

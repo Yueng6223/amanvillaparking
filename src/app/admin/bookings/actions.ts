@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { checkAccess } from "@/lib/auth/authorize";
-import { bookingInput, formText, isUuid, transitionInput } from "@/lib/admin-bookings/input";
+import { bookingInput, confirmationVehicleCounts, formText, isUuid, transitionInput } from "@/lib/admin-bookings/input";
 import { normalizeBookingPhone } from "@/lib/booking/phone.mjs";
 import { basePath } from "@/lib/admin-bookings/model";
 import type { BookingQuote } from "@/lib/booking/pricing";
@@ -44,14 +44,18 @@ function mutationError(error: { code: string; message: string }) {
   if (error.code === "PR006") return "Shuttle vehicles cannot cover these trips at the requested times. Review the vehicle schedule and pickup times.";
   if (error.code === "TR001") return "Choose a transfer arrangement for each shuttle.";
   if (error.code === "PR007") return "Check the passenger and luggage counts.";
+  if (error.code === "VC001") return "Enter the number of vehicles needed for each active shuttle. Reload if the trips have changed.";
+  if (error.code === "RT004") return "Enter a requested pickup time for each shuttle.";
   if (error.code === "PH001") return "Check the booking phone numbers and try again.";
   if (error.code === "AV002") return "Review the shuttle staffing warning before confirming.";
   if (error.code === "AV003") return "This booking could not be found.";
   if (error.code === "AV004") return "These changes are invalid for the current booking.";
   if (error.code === "RT001") return "Select an active shuttle route.";
-  if (error.code === "RT004") return "Enter a requested pickup time for each shuttle.";
   if (error.code === "RT002") return "The selected shuttle route is fixed on this booking.";
   if (error.code === "AV005") return "This booking or shuttle was changed. Reload it and try again.";
+  if (error.code === "BR001") return "Enter a valid booking number, such as AVP-000212.";
+  if (error.code === "BR002") return "That booking number has already been used. Choose another number.";
+  if (error.code === "BR003") return "Type the current booking number to confirm deletion.";
   console.error("Admin booking mutation failed", { code: error.code });
   return "The booking could not be saved. Try again.";
 }
@@ -105,11 +109,16 @@ export async function saveBooking(id: string, version: string, _previous: string
   redirect(basePath + "/" + data);
 }
 
-export async function reviewVehicleConfirmation(id: string, version: string) {
+export async function reviewVehicleConfirmation(id: string, version: string, form: FormData) {
   const { client, status } = await checkAccess("admin");
   if (status !== 200) return { error: "Active admin access is required." };
   if (!isUuid(id) || !version) return { error: "Invalid booking." };
-  const { data, error } = await client.rpc("admin_preview_vehicle_confirmation", { p_id: id, p_version: version });
+  const counts = confirmationVehicleCounts(form);
+  if (!counts) return { error: "Enter a whole number from 1 to 100 for each shuttle." };
+  const { data, error } = await client.rpc("admin_preview_vehicle_confirmation", {
+    p_id: id, p_version: version, p_vehicle_counts: counts,
+  });
+  if (error?.code === "PR006") return { error: "The entered vehicle counts cannot cover these trips at the requested times. Review the counts, pickup times, and fleet availability." };
   return error ? { error: mutationError(error) } : { quote: data as BookingQuote | null };
 }
 
@@ -119,6 +128,8 @@ export async function changeBooking(id: string, version: string, _previous: stri
   if (!isUuid(id) || !version || formText(form, "confirmed") !== "on") return "Confirm the change before continuing.";
   const input = transitionInput(form);
   if (!input) return "Enter a reason for cancelling or rejecting a booking.";
+  const vehicleCounts = confirmationVehicleCounts(form);
+  if (input.operation === "confirm" && !vehicleCounts) return "Enter a whole number from 1 to 100 for each shuttle.";
   let approved: unknown = null;
   if (input.operation === "confirm" && formText(form, "approvedQuote")) {
     if (formText(form, "customerApproved") !== "on") return "Record the customer’s approval before confirming.";
@@ -126,7 +137,7 @@ export async function changeBooking(id: string, version: string, _previous: stri
     catch { return "Review the updated quote before confirming."; }
   }
   const { error } = input.operation === "confirm" ? await client.rpc("admin_confirm_with_vehicle_quote", {
-    p_id: id, p_version: version, p_approved: approved,
+    p_id: id, p_version: version, p_approved: approved, p_vehicle_counts: vehicleCounts,
   }) : await client.rpc("admin_booking_transition", {
     p_id: id, p_version: version, p_operation: input.operation, p_reason: input.reason, p_reviewed_staffing: input.reviewed,
   });
@@ -137,4 +148,28 @@ export async function changeBooking(id: string, version: string, _previous: stri
   revalidatePath("/admin/parking");
   revalidatePath("/admin");
   redirect(basePath + "/" + id);
+}
+
+export async function updateBookingRecord(
+  id: string, version: string, operation: "editReference" | "delete", _previous: string, form: FormData,
+) {
+  const { client, status } = await checkAccess("admin");
+  if (status !== 200) return "Active admin access is required.";
+  if (!isUuid(id) || !Number.isFinite(Date.parse(version))) return "Reload the booking and try again.";
+  if (operation !== "editReference" && operation !== "delete") return "Invalid booking operation.";
+  const deleting = operation === "delete";
+  const reference = formText(form, "reference").toUpperCase();
+  if (!/^(AVP-)?[0-9]{1,19}$/.test(reference)) {
+    return mutationError({ code: deleting ? "BR003" : "BR001", message: "" });
+  }
+
+  const args = { p_id: id, p_version: version };
+  const { error } = deleting
+    ? await client.rpc("admin_delete_booking", { ...args, p_confirmation: reference })
+    : await client.rpc("admin_edit_booking_reference", { ...args, p_reference: reference });
+  if (error) return mutationError(error);
+
+  for (const path of [basePath, basePath + "/" + id, basePath + "/" + id + "/print", "/admin", "/admin/dispatch",
+    "/admin/parking", "/admin/payments", "/driver"]) revalidatePath(path);
+  redirect(deleting ? basePath + "?deleted=1" : basePath + "/" + id);
 }

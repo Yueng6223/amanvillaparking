@@ -93,6 +93,8 @@ type Assignment = {
 };
 
 export type BookingJob = {
+  confirmed_vehicle_count?: number | null;
+  dispatch_past?: boolean;
   legacy_review_state?: "unverified" | "historical" | "verified" | null;
   transfer_preference?: import("@/lib/booking/transfers").TransferPreference | null;
   id: string;

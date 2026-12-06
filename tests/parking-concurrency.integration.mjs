@@ -152,7 +152,7 @@ test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, sha
     await first.query("select public.admin_set_parking_capacity('covered', '2035-01-05', 10)");
     const reservationA = await shuttle("RESVA1", "2035-01-06T16:00+08");
     const reservationB = await shuttle("RESVB2", "2035-01-06T16:00+08");
-    const reserve = (session, trip) => session.query("select public.admin_confirm_with_vehicle_quote($1,$2,null)",
+    const reserve = (session, trip) => session.query(`select public.admin_confirm_with_vehicle_quote($1,$2,null,'{"departure":1}')`,
       [trip.booking_id, trip.booking_version]);
     await first.query("begin");
     await reserve(first, reservationA);

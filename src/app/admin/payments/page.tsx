@@ -1,5 +1,6 @@
 ﻿import type { Metadata } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
 import { Badge, Card, PageHeader, Table } from "@/components/ui";
 import { requirePageRole } from "@/lib/auth/authorize";
 import { isCalendarDate } from "@/lib/parking/calendar";
@@ -28,7 +29,7 @@ function Filter({ label, name, selected, options }: {
   </label>;
 }
 
-export default async function PaymentsPage({ searchParams }: { searchParams: Promise<Query> }) {
+async function PaymentResults({ searchParams }: { searchParams: Promise<Query> }) {
   const client = await requirePageRole("admin");
   const query = await searchParams;
   const dates = [value(query, "from"), value(query, "to")].map(date => isCalendarDate(date) ? date : "");
@@ -100,4 +101,10 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
       )}
     </>
   );
+}
+
+export default function PaymentsPage({ searchParams }: { searchParams: Promise<Query> }) {
+  return <Suspense fallback={<Card className="p-5"><p role="status">Loading payments…</p></Card>}>
+    <PaymentResults searchParams={searchParams} />
+  </Suspense>;
 }

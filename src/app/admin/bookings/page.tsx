@@ -30,7 +30,7 @@ function Filter({ label, name, selected, options, all = true }: {
 function pageLink(query: Query, page: number) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
-    if (key !== "page" && typeof value === "string" && value) params.set(key, value);
+    if (key !== "page" && key !== "deleted" && typeof value === "string" && value) params.set(key, value);
   }
   if (page > 1) params.set("page", String(page));
   return basePath + (params.size ? "?" + params.toString() : "");
@@ -67,6 +67,7 @@ async function BookingResults({ searchParams }: { searchParams: Promise<Query> }
 
   return (
     <>
+      {query.deleted === "1" && <p role="status" className="mb-4 rounded-lg border border-teal-200 bg-teal-50 p-3 text-sm text-teal-900">Booking deleted.</p>}
       <Card className="mb-5 p-4 sm:p-5">
         <form action={basePath} method="GET" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <label className="text-sm font-medium sm:col-span-2">Search

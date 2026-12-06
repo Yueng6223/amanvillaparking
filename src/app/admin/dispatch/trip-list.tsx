@@ -11,6 +11,7 @@ const timeFormat = new Intl.DateTimeFormat("en-MY", { hour: "numeric", minute: "
 export function StaffingBadge({ job }: { job: DispatchJob }) {
   if (job.status === "completed") return <Badge tone="teal">Completed</Badge>;
   if (job.status === "cancelled") return <Badge>Cancelled</Badge>;
+  if (job.past) return <Badge>Past</Badge>;
   if (job.conflicts) return <Badge tone="red">Conflict</Badge>;
   if (job.fully_staffed) return <Badge tone="teal">Fully assigned</Badge>;
   return <Badge tone="amber">{job.assignment_count ? "Understaffed" : "Unassigned"}</Badge>;
@@ -25,7 +26,7 @@ export function TripList({ jobs, reports, now, jobHref, empty }: {
         const report = reports.get(job.id);
         const delayed = tripOverdue(job, now) || report?.kind === "delay";
         const assign = job.editable && isOpenTrip(job) && (!job.fully_staffed || job.conflicts);
-        const issues = [...new Set([job.assignment_conflict, report?.description].filter(Boolean))];
+        const issues = job.past ? [] : [...new Set([job.assignment_conflict, report?.description].filter(Boolean))];
         const pickup = job.scheduled_pickup_at ?? job.requested_pickup_at;
         return <li key={job.id} id={"trip-" + job.id} className="grid min-w-0 scroll-mt-6 gap-2 px-4 py-3 sm:grid-cols-[8rem_minmax(0,1fr)_auto] sm:items-start sm:gap-4">
           <div className="text-sm font-medium tabular-nums text-slate-700">
@@ -41,6 +42,7 @@ export function TripList({ jobs, reports, now, jobHref, empty }: {
             </Link>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-700">
               {job.reference && <span>{job.reference}</span>}
+              {job.confirmed_vehicle_count != null && <span>{job.confirmed_vehicle_count} {job.confirmed_vehicle_count === 1 ? "vehicle" : "vehicles"} confirmed</span>}
               <span>{job.passengers ?? "Unknown"} passengers · {job.suitcases ?? "Unknown"} large suitcases · {job.small_suitcases ?? "Unknown"} small suitcases</span>
               <StaffingBadge job={job} />
               {delayed && <Badge tone="red">Delayed</Badge>}
@@ -49,8 +51,8 @@ export function TripList({ jobs, reports, now, jobHref, empty }: {
             {job.pairs.map(pair => <p key={pair.id} className="break-words text-sm text-slate-700">
               {pair.driver_name ?? "Driver not assigned"} · {pair.vehicle_name ?? "Vehicle not assigned"}{pair.plate ? " (" + pair.plate + ")" : ""}
               {pair.profile_name && " · " + pair.profile_name}
-              {pair.driver_issue && <span className="block text-xs text-red-800">Driver: {resourceIssues[pair.driver_issue]}</span>}
-              {pair.vehicle_issue && <span className="block text-xs text-red-800">Vehicle: {resourceIssues[pair.vehicle_issue]}</span>}
+                {!job.past && pair.driver_issue && <span className="block text-xs text-red-800">Driver: {resourceIssues[pair.driver_issue]}</span>}
+                {!job.past && pair.vehicle_issue && <span className="block text-xs text-red-800">Vehicle: {resourceIssues[pair.vehicle_issue]}</span>}
             </p>)}
             {issues.map(issue => <p key={issue} className="break-words text-sm text-red-800">{issue}</p>)}
           </div>

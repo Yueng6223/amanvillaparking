@@ -11,9 +11,16 @@ export function profileFor(vehicle: ResourceOption | undefined, profileId: strin
 }
 
 export function draftPairs(job: DispatchJob, availability?: Availability | null): DraftPair[] {
-  if (job.pairs.length) return job.pairs.map(pair => ({
+  const existing = job.pairs.map(pair => ({
     key: pair.id, driverId: pair.driver_id ?? "", vehicleId: pair.vehicle_id ?? "", profileId: pair.capacity_profile_id ?? "",
   }));
+  const confirmed = job.confirmed_vehicle_count ?? 0;
+  if (existing.length) return [
+    ...existing,
+    ...Array.from({ length: Math.max(0, confirmed - existing.length) }, (_, index) => ({
+      key: `initial-${index}`, driverId: "", vehicleId: "", profileId: "",
+    })),
+  ];
   if (!availability) return [];
 
   const plan = job.vehicle_plan ?? [];
@@ -22,7 +29,7 @@ export function draftPairs(job: DispatchJob, availability?: Availability | null)
     return !!profileFor(vehicle, item.profileId);
   });
   const suggested = usePlan ? plan : availability.suggestedVehicles;
-  const count = Math.min(100, Math.max(1, plan.length, suggested.length, !suggested.length ? job.quoted_vehicle_count ?? 0 : 0));
+  const count = Math.min(100, Math.max(1, confirmed, plan.length, suggested.length, !suggested.length ? job.quoted_vehicle_count ?? 0 : 0));
   return Array.from({ length: count }, (_, index) => ({
     key: `initial-${index}`, driverId: "", vehicleId: suggested[index]?.id ?? "", profileId: suggested[index]?.profileId ?? "",
   }));

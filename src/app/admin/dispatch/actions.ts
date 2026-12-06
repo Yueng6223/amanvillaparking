@@ -14,6 +14,7 @@ export async function checkDispatch(id: string, version: string): Promise<{ resu
   if (!isUuid(id) || !version) return { error: "Invalid shuttle job." };
   const { job } = await readDispatchJob(client, id);
   if (!job) return { error: "Availability could not be loaded. Try again." };
+  if (job.past) return { error: "This trip is in the past. No dispatch is required." };
   if (!job.editable) return { error: "This job can no longer be scheduled." };
   if (job.version !== version) return { error: "This job changed. Reload it before checking availability." };
   return dispatchAvailability(client, job);
@@ -53,6 +54,7 @@ export async function saveDispatch(id: string, version: string, form: FormData):
     }
     if (error.code === "23P01") return { error: "A driver or vehicle was assigned to an overlapping trip. Check availability again." };
     if (error.code === "DS005") return { error: "The pairs do not meet passenger or luggage capacity. Review the warning and enter an override reason to continue." };
+    if (error.code === "DS006") return { error: "This trip is in the past. No dispatch is required." };
     if (error.code === "PR006") return { error: "This vehicle selection leaves a shuttle commitment without sufficient vehicles." };
     if (error.code === "DS003") return { error: "This job changed while you were editing. Reload it before saving." };
     if (error.code === "DS001" || error.code === "DS002") return { error: "This job or its assignment details are no longer valid. Reload the board." };

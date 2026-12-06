@@ -93,7 +93,7 @@ export async function DailyOperations({ day, data, client }: { day: string; data
                   <span className="flex flex-wrap items-center gap-2">
                     <Badge>{shuttle ? "Shuttle pickup" : event.kind === "check_in" ? "Check-in" : "Check-out"}</Badge>
                     <span className="font-semibold text-teal-800 underline">{event.reference ?? (shuttle ? "Open dispatch job" : "Open booking")}</span>
-                    {event.conflict ? <Badge tone="red">Conflict</Badge>
+                    {event.past ? <Badge>Past</Badge> : event.conflict ? <Badge tone="red">Conflict</Badge>
                       : event.fully_staffed === false && event.editable && <Badge tone="amber">Needs staffing</Badge>}
                   </span>
                   {event.detail && <span className="block break-words text-sm text-slate-700">{event.detail}</span>}

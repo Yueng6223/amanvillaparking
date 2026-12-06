@@ -167,13 +167,14 @@ test("legacy batch writes atomically, preserves confirmed parking and prevents d
   const listHistory = assignment => row(
     "select public.admin_list_bookings('AVP-1003',null,null,null,null,null,$1,'checkin',1) as r", [assignment],
   ).then(result => result.r.rows);
-  const [historicalBooking] = await listHistory("unassigned");
+  const [historicalBooking] = await listHistory("none");
   const getDetail = () => row("select public.admin_booking_detail($1) as d", [historicalBooking.id]).then(result => result.d);
   const archive = id => row("select public.admin_review_legacy_booking($1,'historical',$2)",
     [historicalBooking.id, JSON.stringify({ job: id })]);
   const { jobs } = await getDetail();
+  assert.ok(jobs.every(job => job.dispatch_past));
   await archive(jobs[0].id);
-  assert.equal((await getDetail()).staffing, "unassigned", "the remaining leg still needs review");
+  assert.equal((await getDetail()).staffing, "none", "the remaining expired leg needs no staffing");
 
   await db.exec("begin");
   const { id: driver } = await row("select public.admin_save_driver(null,'Staffing fixture',null,'HIST01',true) as id");

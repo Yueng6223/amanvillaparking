@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { TimeSelect } from "@/components/date-time-fields";
-import { parsePreview, setShuttleQuery, validShuttleSelection, type BookingQuote, type ParkingType, type ShuttleQuote, type ShuttleSelection } from "@/lib/booking/pricing";
+import { parsePreview, type BookingQuote, type ParkingType, type ShuttleQuote } from "@/lib/booking/pricing";
 import { loadPricePreview, type PricePreviewResult } from "@/lib/booking/price-preview";
 import { formatMyr, sumMyr } from "@/lib/payments/money";
 import { transferCopy } from "@/lib/booking/transfers";
@@ -203,30 +203,12 @@ export function BookingCalendar({ dates, change, type, spaces, customer, languag
 }
 
 type Preview = { quote: BookingQuote; available: boolean };
-export function useBookingPreview(type: ParkingType, dates: ParkingDates, spaces: number,
-  departure: ShuttleSelection | null, returning: ShuttleSelection | null, customer: boolean) {
+export function useBookingPreview(type: ParkingType, dates: ParkingDates, spaces: number) {
   const start = dates.startDate + "T" + dates.startTime;
   const end = dates.endDate + "T" + dates.endTime;
-  const valid = parsePreview(type, start, end, spaces, departure, returning, customer);
-  const query = new URLSearchParams({ type, start, end, spaces: String(spaces), customer: String(customer) });
-  if (departure) setShuttleQuery(query, "departure", departure);
-  if (returning) setShuttleQuery(query, "returning", returning);
+  const valid = parsePreview(type, start, end, spaces, null, null, true);
+  const query = new URLSearchParams({ type, start, end, spaces: String(spaces), customer: "true" });
   return usePricePreview<Preview>(valid ? query.toString() : "");
-}
-
-export function useShuttlePreview(selection: ShuttleSelection | null, enabled: boolean) {
-  const query = new URLSearchParams();
-  if (enabled && selection && validShuttleSelection(selection)) setShuttleQuery(query, "shuttle", selection);
-  return usePricePreview<ShuttleQuote>(query.toString());
-}
-
-export function useShuttlePairPreview(departure: ShuttleSelection | null, returning: ShuttleSelection | null, enabled: boolean) {
-  const query = new URLSearchParams();
-  if (enabled && departure && returning && validShuttleSelection(departure) && validShuttleSelection(returning)) {
-    setShuttleQuery(query, "shuttle", departure);
-    setShuttleQuery(query, "shuttleReturn", returning);
-  }
-  return usePricePreview<{ departure: ShuttleQuote; returning: ShuttleQuote }>(query.toString());
 }
 
 function usePricePreview<T>(key: string) {
@@ -258,12 +240,13 @@ export function ShuttlePrice({ leg, label, language = "en" }: { leg: ShuttleQuot
   </div>;
 }
 
-export function PriceBreakdown({ quote, language = "en", shuttleLabels, detailedShuttles = true }: {
+export function PriceBreakdown({ quote, language = "en", shuttleLabels, detailedShuttles = true, parkingOnly = false }: {
   quote: BookingQuote; language?: Language; shuttleLabels?: { departure: string; returning: string };
-  detailedShuttles?: boolean;
+  detailedShuttles?: boolean; parkingOnly?: boolean;
 }) {
   const t = copy[language];
   const ms = language === "ms";
+  const parkingTotal = parkingOnly || quote.shuttlePricingPending;
   const money = (amount: string) => {
     const [whole, fraction = ""] = amount.split(".");
     return "RM " + new Intl.NumberFormat(ms ? "ms-MY" : "en-MY").format(BigInt(whole)) + "." + fraction.padEnd(2, "0");
@@ -310,7 +293,7 @@ export function PriceBreakdown({ quote, language = "en", shuttleLabels, detailed
         {quote.discountId && <div className="flex justify-between gap-3"><dt>{ms ? "Diskaun parkir jangka panjang" : "Long-stay discount"}
         {" · "}{quote.minDays}{quote.maxDays ? "–" + quote.maxDays : "+"} {ms ? "hari" : "days"} ({Number(quote.percentage)}%)</dt><dd>−{money(quote.discount)}</dd></div>}
       </>}
-      {([
+      {!parkingTotal && ([
         [shuttleLabels?.departure ?? t.departure, quote.departure, quote.departureShuttle],
         [shuttleLabels?.returning ?? t.return, quote.returning, quote.returnShuttle],
       ] as const).map(([label, charge, leg]) => charge != null && <div key={label} className={leg && detailedShuttles ? "" : "flex justify-between gap-3"}>
@@ -318,13 +301,14 @@ export function PriceBreakdown({ quote, language = "en", shuttleLabels, detailed
           {!leg && <span className="block text-slate-600">{t.legacyShuttleFare}</span>}</dt>
         <dd>{leg && detailedShuttles ? <ShuttlePrice leg={leg} label={label} language={language} /> : money(charge)}</dd>
       </div>)}
-      {quote.departure != null && quote.returning != null && <div className="flex justify-between gap-3">
+      {!parkingTotal && quote.departure != null && quote.returning != null && <div className="flex justify-between gap-3">
         <dt>{ms ? "Jumlah caj ulang-alik" : "Total shuttle charges"}</dt>
         <dd>{money(sumMyr([quote.departure, quote.returning]))}</dd>
       </div>}
-      <div className="flex justify-between gap-3 border-t border-slate-200 pt-2 font-semibold"><dt>{ms ? "Jumlah perlu dibayar" : "Total payable"}</dt><dd>{money(quote.total)}</dd></div>
+      <div className="flex justify-between gap-3 border-t border-slate-200 pt-2 font-semibold"><dt>{parkingTotal ? (ms ? "Jumlah parkir" : "Parking total") : (ms ? "Jumlah perlu dibayar" : "Total payable")}</dt><dd>{money(quote.total)}</dd></div>
     </dl>
     {savedMoney && <p className="font-medium text-teal-800">{ms ? "Anda jimat " + money(savings) + " untuk parkir." : "You saved " + money(savings) + " on parking."}</p>}
-    {(quote.departureShuttle || quote.returnShuttle) && <p className="text-slate-700">{t.shuttlePricing}</p>}
+    {quote.shuttlePricingPending && <p className="text-slate-700">{t.shuttlePricingPending}</p>}
+    {!parkingTotal && (quote.departureShuttle || quote.returnShuttle) && <p className="text-slate-700">{t.shuttlePricing}</p>}
   </section>;
 }

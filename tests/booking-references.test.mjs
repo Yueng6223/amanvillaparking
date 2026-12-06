@@ -21,7 +21,7 @@ test("booking reference migration validates aliases, preserves records, and rest
   const migrations = new URL("../supabase/migrations/", import.meta.url);
   const files = (await readdir(migrations)).filter(name => name.endsWith(".sql")).sort();
   const migration = await readFile(new URL(files.find(file => file.startsWith("202611290035")), migrations), "utf8");
-  for (const file of files.filter(file => !file.startsWith("202611290035"))) await db.exec(await readFile(new URL(file, migrations), "utf8"));
+  for (const file of files.filter(file => file < "202611290035")) await db.exec(await readFile(new URL(file, migrations), "utf8"));
 
   await db.exec(`
     insert into auth.users(id) values ('${id(1)}'),('${id(11)}');
@@ -101,4 +101,73 @@ test("booking reference migration validates aliases, preserves records, and rest
   await db.exec("alter sequence public.booking_reference_seq restart with 999999");
   assert.equal((await create("2028-01-01T00:00Z")).reference, "AVP-999999");
   assert.equal((await create("2028-01-01T00:00Z")).reference, "AVP-1000000");
+
+  for (const file of files.filter(file => file > "202611290035_sequential_booking_references.sql")) {
+    await db.exec(await readFile(new URL(file, migrations), "utf8"));
+  }
+
+  await t.test("admins can change references and delete whole bookings while preserving audit and reference claims", async () => {
+    const rows = async (sql, params) => (await db.query(sql, params)).rows;
+    const [before] = await rows("select updated_at::text as version from public.bookings where id=$1", [id(4)]);
+    const edit = (bookingId, reference, version = null) => version
+      ? rows("select public.admin_edit_booking_reference($1,$2,$3)", [bookingId, version, reference])
+      : rows("select public.admin_edit_booking_reference(id,updated_at,$2) from public.bookings where id=$1", [bookingId, reference]);
+    const remove = (reference, version = null) => version
+      ? rows("select public.admin_delete_booking($1,$2,$3)", [id(4), version, reference])
+      : rows("select public.admin_delete_booking(id,updated_at,$2) from public.bookings where id=$1", [id(4), reference]);
+    await db.exec("set role anon");
+    await assert.rejects(edit(id(4), "500", before.version), { code: "42501" });
+    await assert.rejects(remove("AVP-000213", before.version), { code: "42501" });
+    await db.exec("set role authenticated");
+    await assert.rejects(edit(id(4), "500", before.version), { code: "42501" });
+    await assert.rejects(remove("AVP-000213", before.version), { code: "42501" });
+    await rows("select set_config('request.jwt.claim.sub',$1,false)", [id(1)]);
+    await assert.rejects(edit(id(4), "0"), { code: "BR001" });
+    await assert.rejects(edit(id(4), "212"), { code: "BR002" });
+    await assert.rejects(edit(id(4), "215"), { code: "BR002" });
+    await edit(id(4), "  avp-500  ", before.version);
+    await assert.rejects(edit(id(4), "501", before.version), { code: "AV005" });
+    await edit(id(4), "501");
+    for (const ref of ["AV-2611-001126", "avp-000213", "avp-000500", "AVP-000501"]) {
+      const [{ result }] = await rows("select public.admin_list_bookings($1,null,null,null,null,null,null,null,1) as result", [ref]);
+      assert.equal(result.rows[0].reference, "AVP-000501");
+    }
+    const [{ result: byPayment }] = await rows("select public.admin_list_payments(null,null,null,null,'avp-000500',1) as result");
+    assert.equal(byPayment.records[0].booking_reference, "AVP-000501");
+
+    await edit(id(3), "600");
+    await rows("select set_config('request.jwt.claim.sub',$1,false)", [id(11)]);
+    assert.deepEqual(await customerLookup("AVP-000212"), { reference: "AVP-000600", status: "draft" });
+    assert.equal(await customerLookup("AVP-000500"), null);
+    await rows("select set_config('request.jwt.claim.sub',$1,false)", [id(1)]);
+    await rows("select public.admin_review_payment($1,$2,'verified',null)", [id(4), id(10)]);
+    await rows("select public.admin_reverse_payment($1,$2,'Test reversal')", [id(4), id(10)]);
+
+    await db.exec("reset role");
+    const [{ assignment, vehicle }] = await rows(`select a.id as assignment, v.id as vehicle
+      from public.shuttle_assignments a, public.booking_vehicles v where a.job_id=$1 and v.booking_id=$2`, [id(8), id(4)]);
+    await rows("insert into public.shuttle_issues(id,assignment_id,reported_by,kind,description) values($1,$2,$3,'delay','Fixture')",
+      [id(12), assignment, id(1)]);
+    await rows("insert into public.booking_price_snapshots(booking_id,revision,quote) values($1,1,'{}')", [id(4)]);
+    await db.exec("set role authenticated");
+    await assert.rejects(remove("AVP-000500"), { code: "BR003" });
+    await assert.rejects(remove("AVP-000501", before.version), { code: "AV005" });
+    assert.equal((await rows("select id from public.bookings where id=$1", [id(4)])).length, 1);
+    await remove("AVP-000501");
+    await assert.rejects(edit(id(5), "501"), { code: "BR002" });
+    await db.exec("reset role");
+
+    for (const [table, column, value] of [
+      ["bookings", "id", id(4)], ["booking_vehicles", "id", vehicle], ["shuttle_jobs", "id", id(8)],
+      ["shuttle_assignments", "id", assignment], ["shuttle_issues", "id", id(12)],
+      ["payments", "booking_id", id(4)], ["booking_price_snapshots", "booking_id", id(4)],
+    ]) assert.deepEqual(await rows(`select id from public.${table} where ${column}=$1`, [value]), []);
+    const paymentLog = await rows(`select old_data->>'kind' as kind from public.audit_logs
+      where booking_id=$1 and actor_profile_id=$2 and table_name='payments' and action='delete' order by kind`, [id(4), id(1)]);
+    assert.deepEqual(paymentLog, [{ kind: "payment" }, { kind: "reversal" }]);
+    assert.equal((await rows("select id from public.shuttle_vehicles where id=$1", [id(9)])).length, 1);
+    assert.equal((await rows("select id from public.bookings where id=$1", [id(3)])).length, 1);
+    await db.exec("alter sequence public.booking_reference_seq restart with 500");
+    assert.equal((await create("2028-01-01T00:00Z")).reference, "AVP-000502");
+  });
 });

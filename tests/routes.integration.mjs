@@ -72,6 +72,8 @@ const unverifiedDispatchTrip = {
   ...unconfiguredDispatchTrip, id: "00000000-0000-4000-8000-000000000557", small_suitcases: null,
 };
 const slowPlanTrip = { ...dispatchTrip, id: "00000000-0000-4000-8000-000000000559", reference: "AV-TEST-SLOW-PLAN" };
+const pastDispatchTrip = { ...dispatchTrip, id: "00000000-0000-4000-8000-000000000560",
+  pickup_location: "Past pickup fixture", past: true, editable: false };
 const understaffedDispatchTrip = {
   ...upcomingDispatchTrip, id: "00000000-0000-4000-8000-000000000556", pickup_location: "Partially staffed pickup fixture",
   requested_pickup_at: "2045-06-01T01:00:00Z", fully_staffed: false,
@@ -101,10 +103,13 @@ test("production routes enforce authorization and private caching", { timeout: 3
   let driverProgress = "assigned";
   const driverUpdates = [];
   const bookingRequests = [];
+  let reviewTimeoutAt = "";
   const notificationRequests = [];
   const shuttleQuotes = [];
   const bookingQuotes = [];
   const adminBookingRequests = [];
+  const vehicleConfirmationRequests = [];
+  const bookingRecordRequests = [];
   const adminInvitations = [];
   const recoveryInvitations = [];
   const invitationVerifications = [];
@@ -137,6 +142,10 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const auth = createServer(async (request, response) => {
     const role = Object.keys(tokens).find(key => request.headers.authorization === `Bearer ${tokens[key]}`);
     response.setHeader("Content-Type", "application/json");
+    if (reviewTimeoutAt && request.url === `/rest/v1/rpc/${reviewTimeoutAt}`) {
+      response.writeHead(500).end(JSON.stringify({ code: "57014", message: "canceling statement due to statement timeout" }));
+      return;
+    }
     if (request.url === "/rest/v1/rpc/check_guest_parking" || request.url === "/rest/v1/rpc/submit_guest_booking") {
       if (request.headers.apikey !== "sb_secret_booking_test") return response.writeHead(401).end("{}");
       const chunks = [];
@@ -324,7 +333,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
         if (query.p_from <= "2039-01-03" && query.p_to >= "2039-01-03") selected.push(tomorrow);
         response.end(JSON.stringify({ total: selected.length, jobs: selected.slice((query.p_page - 1) * 40, query.p_page * 40) }));
       } else {
-        response.end(JSON.stringify({ total: 3, jobs: [upcomingDispatchTrip, dispatchTrip, delayedDispatchTrip] }));
+        response.end(JSON.stringify({ total: 4, jobs: [upcomingDispatchTrip, dispatchTrip, delayedDispatchTrip, pastDispatchTrip] }));
       }
     } else if (request.url === "/rest/v1/rpc/admin_dispatch_staffing_queue" && role === "admin") {
       const chunks = [];
@@ -349,7 +358,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
         response.end(JSON.stringify({ ...unverifiedDispatchTrip, legacy_review_state: "unverified" }));
         return;
       }
-      response.end(JSON.stringify([unconfiguredDispatchTrip, upcomingDispatchTrip, slowPlanTrip].find(job => job.id === id) ?? {
+      response.end(JSON.stringify([unconfiguredDispatchTrip, upcomingDispatchTrip, slowPlanTrip, pastDispatchTrip].find(job => job.id === id) ?? {
         ...dispatchTrip, vehicle_plan: [{ id: fleetVehicle.id, name: fleetVehicle.name, profile: dispatchProfile.name,
           profileId: dispatchProfile.id, passengers: 4, large: 2, small: 0 }],
       }));
@@ -373,12 +382,32 @@ test("production routes enforce authorization and private caching", { timeout: 3
       response.end(JSON.stringify({ total: 26, rows }));
     } else if (request.url === "/rest/v1/rpc/admin_booking_detail" && role === "admin") {
       response.end(JSON.stringify({ booking: { ...managedRecord, legacy_booking_id: null, notes: "Arrange a hotel drop-off.\nFive passengers." },
-        staffing: "none", vehicles: [], jobs: [], history: [] }));
+        staffing: "none", vehicles: [{ id: managedBooking, registration_number: "PDF123", model: "Myvi", parking_space_code: "BAY99" }], jobs: [{
+          id: dispatchTrip.id, job_type: "return", status: "draft", transfer_preference: "car_collection_first",
+          updated_at: managedRecord.updated_at, pickup_location: "KLIA Terminal 2", destination: "AmanVilla Parking",
+          requested_pickup_at: dispatchTrip.requested_pickup_at, requested_passengers: 4,
+          requested_large_suitcases: 2, requested_small_suitcases: 1, assignments: [],
+        }], history: [] }));
     } else if (request.url === "/rest/v1/rpc/admin_save_booking" && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       adminBookingRequests.push(JSON.parse(Buffer.concat(chunks).toString()));
       response.end(JSON.stringify(managedBooking));
+    } else if (["/rest/v1/rpc/admin_preview_vehicle_confirmation", "/rest/v1/rpc/admin_confirm_with_vehicle_quote"].includes(request.url) && role === "admin") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      vehicleConfirmationRequests.push(JSON.parse(Buffer.concat(chunks).toString()));
+      response.end("null");
+    } else if (["/rest/v1/rpc/admin_edit_booking_reference", "/rest/v1/rpc/admin_delete_booking"].includes(request.url) && role === "admin") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      bookingRecordRequests.push({ rpc: request.url.split("/").at(-1), ...JSON.parse(Buffer.concat(chunks).toString()) });
+      response.end("null");
+    } else if (request.url.startsWith("/rest/v1/booking_price_snapshots?") && role === "admin") {
+      response.end(JSON.stringify([{ revision: 1, quote: { ...quote, daily: "22.45", parking: "44.90", discount: "4.90",
+        departure: "20.00", departureShuttle: { quotedVehicles: 2, requiredVehicles: 2, farePerVehicle: "10.00",
+          charge: "20.00", passengers: 4, largeSuitcases: 2, smallSuitcases: 1 },
+        returning: "25.00", total: "85.00" }, quoted_at: managedRecord.created_at }]));
     } else if (request.url === "/rest/v1/rpc/admin_booking_payments" && role === "admin") {
       response.end(JSON.stringify({ total: "85.00", received: "20.30", refunded: "0.00", net: "20.30", balance: "64.70", credit: "0.00",
         state: "partially_paid", records: [paymentRecord] }));
@@ -551,10 +580,10 @@ test("production routes enforce authorization and private caching", { timeout: 3
     submissionKey: "00000000-0000-4000-8000-000000000099", language: "ms", paymentStatus: "paid",
   })) form.set(key, value);
 
-  async function bookingAction(name) {
+  async function bookingAction(name, reviewedQuote = quote) {
     const [action] = Object.entries(manifest.node).find(([, item]) => item.exportedName === name);
     return fetch(origin + "/book", {
-      method: "POST", redirect: "manual", body: await encodeReply(name === "submitBooking" ? [form, quote] : [form]),
+      method: "POST", redirect: "manual", body: await encodeReply(name === "submitBooking" ? [form, reviewedQuote] : [form]),
       headers: { Origin: origin, "Next-Action": action, Accept: "text/x-component" },
     });
   }
@@ -562,7 +591,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   form.set("website", "spam");
   assert.match(await (await bookingAction("reviewBooking")).text(), /"error":"invalid"/);
   form.delete("website");
-  assert.match(await (await bookingAction("reviewBooking")).text(), /"available":true/);
+  assert.match(await (await bookingAction("reviewBooking")).text(), /"ok":true/);
   assert.equal(bookingRequests[0].p_spaces, 1);
   assert.match(await (await bookingAction("submitBooking")).text(), /"error":"terms"/);
   assert.equal(bookingRequests.length, 1);
@@ -586,12 +615,22 @@ test("production routes enforce authorization and private caching", { timeout: 3
   })) form.set(name, value);
   assert.match(await (await bookingAction("reviewBooking")).text(), /"error":"transfer"/);
   form.set("departureTransferPreference", "together");
-  assert.match(await (await bookingAction("reviewBooking")).text(), /"available":true/);
-  assert.equal(bookingQuotes.at(-1).p_departure_route, routeFixture.id);
-  assert.equal(bookingQuotes.at(-1).p_departure_demand.smallSuitcases, 3);
-  assert.equal(bookingQuotes.at(-1).p_departure_demand.transferPreference, "together");
-  assert.equal(Object.hasOwn(bookingQuotes.at(-1).p_departure_demand, "fare"), false);
-  assert.equal(Object.hasOwn(bookingQuotes.at(-1).p_departure_demand, "requiredVehicles"), false);
+  const reviewed = await (await bookingAction("reviewBooking")).text();
+  assert.match(reviewed, /"shuttlePricingPending":true/);
+  assert.equal(bookingQuotes.at(-1).p_departure_route, null);
+  assert.equal(bookingQuotes.at(-1).p_return_route, null);
+  assert.equal(Object.hasOwn(bookingQuotes.at(-1), "p_departure_demand"), false);
+  const shuttleRequest = await bookingAction("submitBooking", { ...quote, shuttlePricingPending: true });
+  assert.match(shuttleRequest.headers.get("x-action-redirect"), /\/book\/confirmation/);
+  const payload = bookingRequests.at(-1).p_data;
+  assert.deepEqual(payload.departure, { routeId: routeFixture.id, pickup: new Date(startDate + "T09:30:00+08:00").toISOString(),
+    passengers: 6, suitcases: 5, smallSuitcases: 3, flight: null, notes: null, transferPreference: "together" });
+  assert.equal(payload.reviewedQuote.total, quote.parking);
+  for (const stage of ["check_guest_parking", "preview_booking_quote"]) {
+    reviewTimeoutAt = stage;
+    assert.match(await (await bookingAction("reviewBooking")).text(), /"error":"reviewTimeout"/);
+  }
+  reviewTimeoutAt = "";
 
   const login = await get("/login");
   assert.equal(login.headers.get("referrer-policy"), "strict-origin");
@@ -714,6 +753,14 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const bookingHtml = await booking.text();
   assert.match(bookingHtml, /Booking overview.*?<dt[^>]*>Booking notes<\/dt><dd[^>]*>Arrange a hotel drop-off\.\nFive passengers\.<\/dd>/s);
   assert.match(bookingHtml, /Edit booking details/);
+  assert.match(bookingHtml, /Vehicles needed for return/);
+  const bookingEditor = bookingHtml.slice(bookingHtml.indexOf(">Edit booking details</summary>"), bookingHtml.indexOf(">Activity history</h2>"));
+  assert.match(bookingEditor, /name="return\.passengers"[^>]*value="4"/);
+  assert.match(bookingEditor, /name="return\.suitcases"[^>]*value="2"/);
+  assert.match(bookingEditor, /name="return\.smallSuitcases"[^>]*value="1"/);
+  assert.doesNotMatch(bookingEditor, /transferPreference|Collect your car first|Travel together/i);
+  assert.match(bookingHtml, /Edit booking number/);
+  assert.match(bookingHtml, /Delete booking/);
   assert.match(bookingHtml, /Activity history/);
   assert.match(bookingHtml, /Partially Paid/);
   assert.match(bookingHtml, /Payment verifier fixture/);
@@ -723,12 +770,22 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.doesNotMatch(await (await get(printPath, "driver")).text(), /Admin-only booking fixture/);
   const printable = await get(printPath, "admin");
   assert.match(printable.headers.get("cache-control"), /private.*no-store/);
-  const printHtml = await printable.text();
+  const printHtml = (await printable.text()).replaceAll("<!-- -->", "");
+  assert.match(printHtml, /<img[^>]*alt="AmanVilla Parking logo"[^>]*src="\/amanvilla-logo\.jpeg"/);
+  const logo = await get("/amanvilla-logo.jpeg");
+  assert.equal(logo.status, 200);
+  assert.equal(logo.headers.get("content-type"), "image/jpeg");
   assert.match(printHtml, /Booking summary/);
   assert.match(printHtml, /Print \/ Save as PDF/);
   assert.match(printHtml, /Admin-only booking fixture/);
-  assert.match(printHtml, /RM 64\.70/);
-  assert.doesNotMatch(printHtml, /Activity history|Open navigation|Payment verifier fixture/);
+  assert.match(printHtml, /Number plate.*PDF123.*Requested pickup/s);
+  assert.match(printHtml, /Covered parking<span[^>]*>2 billable days.*?1 vehicle.*?RM 22\.45 per vehicle per day.*?<dd[^>]*>RM 44\.90/s);
+  assert.match(printHtml, /Parking discount<\/dt><dd[^>]*>−RM 4\.90/);
+  assert.match(printHtml, /Departure shuttle<span[^>]*>2 vehicles × RM 10\.00<\/span><\/dt><dd[^>]*>RM 20\.00/);
+  assert.match(printHtml, /Return shuttle<\/dt><dd[^>]*>RM 25\.00/);
+  assert.match(printHtml, /Total booking fees<\/dt><dd[^>]*>RM 85\.00/);
+  assert.doesNotMatch(printHtml, /Verified net payments|Balance due/);
+  assert.doesNotMatch(printHtml, /Activity history|Open navigation|Payment verifier fixture|Parking bay|BAY99|Scheduled pickup|Expected end/);
   const adminDashboardHtml = await (await get("/admin", "admin")).text();
   for (const text of ["Operations dashboard", "Malaysia today", "Needs Attention", "Operations Planner",
     "Pending bookings", "Unassigned shuttle jobs", "Available parking spaces", "Pending payment verification", "Planner airport fixture"]) {
@@ -943,6 +1000,43 @@ test("production routes enforce authorization and private caching", { timeout: 3
   ]);
   assert.equal(adminBookingRequests[0].p_data.departure.origin, "AmanVilla Parking");
   assert.equal(adminBookingRequests[0].p_data.secondaryPhone, "+6581234567");
+  const [previewConfirmation] = Object.entries(references.node).find(([, record]) => record.exportedName === "reviewVehicleConfirmation");
+  const [confirmBooking] = Object.entries(references.node).find(([, record]) => record.exportedName === "changeBooking");
+  async function sendConfirmation(action, args) {
+    return fetch(origin + "/admin/bookings/" + managedBooking, {
+      method: "POST", redirect: "manual", body: await encodeReply([managedBooking, managedRecord.updated_at, ...args]),
+      headers: { Origin: origin, "Next-Action": action, Accept: "text/x-component", cookie: sessionCookie("admin") },
+    });
+  }
+  const confirmationForm = new FormData();
+  confirmationForm.set("operation", "confirm");
+  confirmationForm.set("confirmed", "on");
+  confirmationForm.set("vehicles.return", "1.5");
+  assert.match(await (await sendConfirmation(previewConfirmation, [confirmationForm])).text(), /whole number/);
+  confirmationForm.set("vehicles.return", "2");
+  assert.match(await (await sendConfirmation(previewConfirmation, [confirmationForm])).text(), /"quote":null/);
+  assert.ok((await sendConfirmation(confirmBooking, ["", confirmationForm])).headers.get("x-action-redirect").includes(managedBooking));
+  assert.deepEqual(vehicleConfirmationRequests.map(call => call.p_vehicle_counts), [{ return: 2 }, { return: 2 }]);
+  const [recordAction] = Object.entries(references.node).find(([, record]) => record.exportedName === "updateBookingRecord");
+  async function postBookingRecord(role, operation, reference) {
+    const data = new FormData();
+    data.set("reference", reference);
+    return fetch(origin + "/admin/bookings/" + managedBooking, {
+      method: "POST", redirect: "manual",
+      body: await encodeReply([managedBooking, managedRecord.updated_at, operation, "", data]),
+      headers: { Origin: origin, "Next-Action": recordAction, Accept: "text/x-component", cookie: sessionCookie(role) },
+    });
+  }
+  assert.match(await (await postBookingRecord("driver", "delete", managedRecord.reference)).text(), /Active admin access is required/);
+  assert.match(await (await postBookingRecord("admin", "delete", "")).text(), /Type the current booking number/);
+  assert.deepEqual(bookingRecordRequests, []);
+  assert.ok((await postBookingRecord("admin", "editReference", "avp-5678")).headers.get("x-action-redirect").includes(managedBooking));
+  assert.ok((await postBookingRecord("admin", "delete", managedRecord.reference)).headers.get("x-action-redirect").includes("/admin/bookings?deleted=1"));
+  const common = { p_id: managedBooking, p_version: managedRecord.updated_at };
+  assert.deepEqual(bookingRecordRequests, [
+    { rpc: "admin_edit_booking_reference", ...common, p_reference: "AVP-5678" },
+    { rpc: "admin_delete_booking", ...common, p_confirmation: managedRecord.reference },
+  ]);
   const [driverAction] = Object.entries(references.node).find(([, record]) => record.exportedName === "saveTripUpdate");
   const progressForm = new FormData();
   progressForm.set("operation", "progress");
@@ -1123,7 +1217,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(allDates, /Trips needing staffing \(41\)/);
   assert.match(allDates, /Unassigned/);
   assert.match(allDates, /filter=needs-staffing[^"]*page=2[^"]*"[^>]*>Next page/);
-  assert.doesNotMatch(allDates, /Upcoming pickup fixture|Choose an end date/);
+  assert.doesNotMatch(allDates, /Upcoming pickup fixture|Past pickup fixture|Choose an end date/);
   const nextQueue = await (await get(queuePath + "&page=2", "admin")).text();
   assert.match(nextQueue, /Partially staffed pickup fixture/);
   assert.match(nextQueue, /Understaffed/);
@@ -1143,6 +1237,10 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(dispatchHtml, /<time[^>]*><span[^>]*>3 Jan 2033<\/span><span[^>]*>11:00\s*pm<\/span><\/time>/);
   const selectedTripPosition = dispatchHtml.indexOf('id="trip-' + dispatchTrip.id + '"');
   assert.ok(selectedTripPosition > dispatchHtml.indexOf('id="dispatch-attention"'));
+  const pastRow = dispatchHtml.indexOf('id="trip-' + pastDispatchTrip.id + '"');
+  assert.ok(pastRow > dispatchHtml.indexOf("Past, completed and cancelled trips"));
+  assert.match(dispatchHtml.slice(pastRow, dispatchHtml.indexOf("</li>", pastRow)), />Past<.*?Trip details/s);
+  assert.doesNotMatch(dispatchHtml.slice(pastRow, dispatchHtml.indexOf("</li>", pastRow)), /Assign Driver/);
   const modal = dispatchHtml.match(/<dialog[^>]*id="dispatch-editor"[^>]*>.*?<\/dialog>/s)?.[0];
   assert.ok(modal, "Expected an assignment dialog separate from the trip rows");
   assert.doesNotMatch(dispatchHtml.slice(selectedTripPosition, dispatchHtml.indexOf("</li>", selectedTripPosition)), /<dialog/);

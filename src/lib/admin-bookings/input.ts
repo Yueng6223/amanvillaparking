@@ -42,6 +42,18 @@ export function formText(form: FormData, key: string) {
   return typeof input === "string" ? input.trim() : "";
 }
 
+export function confirmationVehicleCounts(form: FormData) {
+  const counts: Partial<Record<Direction, number>> = {};
+  for (const direction of ["departure", "return"] as const) {
+    const name = "vehicles." + direction;
+    if (!form.has(name)) continue;
+    const value = formText(form, name);
+    if (!/^([1-9][0-9]?|100)$/.test(value)) return null;
+    counts[direction] = Number(value);
+  }
+  return counts;
+}
+
 function time(input: string) {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(input) || !day(input.slice(0, 10))) return null;
   const normalized = input.length === 16 ? input + ":00" : input;

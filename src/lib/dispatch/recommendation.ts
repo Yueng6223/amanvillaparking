@@ -2,7 +2,8 @@ import type { Recommendation, VehicleChoice } from "./model";
 
 type Combination = { seats: number; luggage: number; smallLuggage: number; choices: VehicleChoice[] };
 
-export function recommendVehicles(available: VehicleChoice[], drivers: number, passengers: number, suitcases: number, smallSuitcases = 0): Recommendation {
+export function recommendVehicles(available: VehicleChoice[], drivers: number, passengers: number, suitcases: number,
+  smallSuitcases = 0, minimumVehicles = 1): Recommendation {
   const vehicles = new Map<string, VehicleChoice[]>();
   for (const option of available) {
     const profiles = vehicles.get(option.id) ?? [];
@@ -13,6 +14,9 @@ export function recommendVehicles(available: VehicleChoice[], drivers: number, p
   const result: Recommendation = { choices: [], availableDrivers: drivers, availableVehicles: vehicles.size, reasons: [] };
   if (maxPairs === 0) {
     return { ...result, reasons: [drivers === 0 ? "No drivers are available for this interval." : "No vehicles are available for this interval."] };
+  }
+  if (maxPairs < minimumVehicles) {
+    return { ...result, reasons: [`${minimumVehicles} vehicles were confirmed. Only ${maxPairs} can be paired with available drivers.`] };
   }
 
   // Keep the best small-luggage coverage for each capped seat and large-luggage total.
@@ -31,10 +35,11 @@ export function recommendVehicles(available: VehicleChoice[], drivers: number, p
         if (existing && Math.min(existing.smallLuggage, smallSuitcases) >= Math.min(smallLuggage, smallSuitcases)) continue;
         const next = { seats, luggage, smallLuggage, choices: [...state.choices, vehicle] };
         states[count].set(key, next);
-        if (seats >= passengers && luggage >= suitcases && smallLuggage >= smallSuitcases && (!best || count < best.choices.length)) best = next;
+        if (count >= minimumVehicles && seats >= passengers && luggage >= suitcases && smallLuggage >= smallSuitcases
+          && (!best || count < best.choices.length)) best = next;
       }
     }
-    if (best?.choices.length === 1) break;
+    if (best?.choices.length === minimumVehicles) break;
   }
 
   if (best) {
