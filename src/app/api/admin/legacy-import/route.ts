@@ -100,13 +100,24 @@ export async function POST(request: Request) {
   } catch {
     return json({ error: "Check CSV quoting, UTF-8 encoding, file size, and column mappings." }, 400);
   }
-  const { rows, missing, mapping, supplementalWarnings } = normalized;
+  const { rows, missing, mapping, supplementalWarnings, ignoredPlaceholders } = normalized;
   if (missing.length) return json({ error: "Map the booking ID, customer name and submission timestamp columns.", mapping }, 422);
   if (!rows.length) return json({ error: "The Booking Register contains no data rows.", mapping }, 400);
   if (mode === "preview") {
     const { data, error } = await client.rpc("admin_preview_legacy_history", { p_rows: rows, p_cutoff: cutoff });
-    if (error) return json({ error: error.code === "LI001" ? error.message : "Preview could not be calculated. Check the source fields and try again." }, 409);
-    return json({ ...data, mapping, supplementalWarnings });
+    if (error) {
+      if (error.code === "LI001") return json({ error: error.message }, 422);
+      const code = /^[A-Z0-9]{5,8}$/.test(error.code) ? error.code : "UNKNOWN";
+      console.error("Legacy import preview failed", { code, rows: rows.length });
+      if (code === "PGRST202" || code === "42883") {
+        return json({ error: "The preview function is unavailable. Check that the connected Supabase project has the legacy-import migrations.", code }, 503);
+      }
+      if (code === "57014" || code === "504") {
+        return json({ error: "Supabase timed out while calculating the preview. Check that migration 202612060041 is applied before trying again.", code }, 504);
+      }
+      return json({ error: `Supabase could not calculate the preview (reference ${code}). Check the server logs for the database error.`, code }, 503);
+    }
+    return json({ ...data, mapping, supplementalWarnings, ignoredPlaceholders });
   }
   const checksum = form.get("checksum");
   const reviewedAt = form.get("reviewedAt");

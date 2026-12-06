@@ -269,6 +269,9 @@ export function LegacyImport({ initialHistory }: { initialHistory: ImportBatch[]
     {preview && <>
       <p className="text-sm"><strong>Preview cutoff</strong> {displayDate(preview.cutoff)} MYT · Reviewed {displayDate(preview.reviewedAt)} MYT</p>
       <PreviewSummary preview={preview} />
+      {!!preview.ignoredPlaceholders && <p className="text-sm text-slate-600">
+        Skipped {preview.ignoredPlaceholders} empty Booking Register template rows.
+      </p>}
       {preview.supplementalWarnings.map(group => <p className="text-sm text-amber-900" key={group.source}>
         {group.rows.length} unmatched {group.source} rows. Download the validation report to locate them.
       </p>)}

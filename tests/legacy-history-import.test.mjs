@@ -47,6 +47,17 @@ test("legacy CSV normalizes Malaysian timestamps, contact numbers, supplements, 
   assert.equal(override.rows[0].legs[1].vehicleCount, 1);
 });
 
+test("legacy CSV skips generated register placeholders and preserves incomplete bookings", () => {
+  const result = normalizeLegacyUploads({ register: csv([
+    ["Booking ID", "Form Timestamp", "Customer Name", "Payment Status", "Payment Received (RM)", "Booking Status", "Notes / Follow-up"],
+    ["AVP-0451", "", "", "Unpaid", "RM 0.00", "Confirmed", "Checkout date/time missing from original form; complete before confirming occupancy."],
+    ["AVP-0452", "", "Synthetic Rider", "Unpaid", "RM 0.00", "Confirmed", ""],
+    ["AVP-0453", "", "", "Unpaid", "RM 0.00", "Confirmed", "Follow up with customer"],
+  ]) });
+  assert.equal(result.ignoredPlaceholders, 1);
+  assert.deepEqual(result.rows.map(row => row.row), [3, 4]);
+});
+
 test("admin preview and apply calculate and protect historical booking records", async t => {
   const db = new PGlite({ extensions: { btree_gist, pgcrypto } });
   t.after(() => db.close());
@@ -147,4 +158,14 @@ test("admin preview and apply calculate and protect historical booking records",
   await db.exec("reset role");
   assert.equal((await one("select count(*)::int as n from auth.users")).n,1);
   assert.equal((await one("select count(*)::int as n from public.bookings where submission_key is not null")).n,0);
+  await db.exec(`insert into public.shuttle_vehicles(name,registration_number,vehicle_type,passenger_capacity,large_suitcase_capacity)
+    values ('Fixture A','SYN001','van',4,2), ('Fixture B','SYN002','van',4,2)`);
+  const trips = Array.from({ length: 3 }, (_, index) => ({
+    key: String(index), start: "2027-01-03T08:00:00+08:00", end: "2027-01-03T09:00:00+08:00",
+    origin: "AmanVilla Parking", destination: "KLIA T1", passengers: 4, large: 2, small: 0, minVehicles: 1,
+  }));
+  const feasible = async items => (await one("select booking_private.legacy_history_fleet_group($1) as fits",
+    [JSON.stringify(items)])).fits;
+  assert.equal(await feasible(trips.slice(0, 2)), true);
+  assert.equal(await feasible(trips), false);
 });

@@ -21,6 +21,7 @@ export type PreviewRow = {
 export type Preview = {
   cutoff: string; reviewedAt: string; checksum: string; rows: PreviewRow[]; mapping: Mapping;
   supplementalWarnings: { source: string; rows: number[] }[];
+  ignoredPlaceholders?: number;
 };
 export type ImportIssue = Pick<PreviewRow, "row" | "legacyId" | "decision" | "errors" | "warnings">;
 export type BatchReport = {

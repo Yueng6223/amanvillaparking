@@ -77,7 +77,7 @@ function readTable(buffer, kind, manual = {}) {
   return {
     rows: rows.map(({ cells, row }) => ({
       ...Object.fromEntries(Object.entries(mapping).map(([field, index]) => [
-        field, field === "vehicles" ? (cells[index] ?? "").trim() : clean(cells[index]),
+        field, field === "vehicle" && kind !== "schedule" ? (cells[index] ?? "").trim() : clean(cells[index]),
       ])),
       cells, row,
     })),
@@ -189,6 +189,20 @@ function formChoices(response, columns, code, direction) {
     passengers: index >= 0 ? passengers(index)[0] : null };
 }
 
+function isRegisterPlaceholder(row, headers) {
+  const defaults = {
+    "Booking ID": row.legacyId,
+    "Payment Status": "Unpaid",
+    "Payment Received (RM)": "RM 0.00",
+    "Booking Status": "Confirmed",
+    "Notes / Follow-up": "Checkout date/time missing from original form; complete before confirming occupancy.",
+  };
+  return !!keyOf(row.legacyId) && row.paymentStatus === defaults["Payment Status"]
+    && row.payment === defaults["Payment Received (RM)"] && row.status === defaults["Booking Status"]
+    && row.cells.every((cell, index) =>
+    !clean(cell) || (Object.hasOwn(defaults, headers[index]) && clean(cell) === defaults[headers[index]]));
+}
+
 export function normalizeLegacyUploads(files, maps = {}, corrections = {}) {
   const register = readTable(files.register, "register", maps.register);
   const form = readTable(files.form, "form", maps.form);
@@ -196,7 +210,10 @@ export function normalizeLegacyUploads(files, maps = {}, corrections = {}) {
   const mapping = Object.fromEntries(Object.entries({ register, form, schedule }).map(([kind, { headers, mapping, fields }]) => [kind, { headers, mapping, fields }]));
   const matchedForm = new Set(), matchedSchedule = new Set();
   const registerHeaders = register.headers;
-  const output = register.rows.map(raw => {
+  const sourceRows = register.rows.filter(row => Object.hasOwn(corrections, String(row.row))
+    || !isRegisterPlaceholder(row, registerHeaders));
+  const ignoredPlaceholders = register.rows.length - sourceRows.length;
+  const output = sourceRows.map(raw => {
     const warnings = [], errors = [];
     const override = corrections[String(raw.row)] ?? {};
     const record = { ...raw };
@@ -283,5 +300,5 @@ export function normalizeLegacyUploads(files, maps = {}, corrections = {}) {
     { source: "Form Responses 1", rows: form.rows.filter(x => !matchedForm.has(x.row)).map(x => x.row) },
     { source: "Shuttle Schedule", rows: schedule.rows.filter(x => !matchedSchedule.has(x.row)).map(x => x.row) },
   ].filter(x => x.rows.length);
-  return { rows: output, mapping, missing, supplementalWarnings };
+  return { rows: output, mapping, missing, supplementalWarnings, ignoredPlaceholders };
 }

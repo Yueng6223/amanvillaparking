@@ -11,6 +11,8 @@ The importer lives under **Admin → Settings → Legacy Booking Import**. The b
 
 The register determines which bookings exist. Supplemental matching uses the legacy ID or combinations of submission time, contact, vehicle, customer name and check-in date. Rows with ambiguous matches are flagged. The **Price** tab is unnecessary for importing. Excel can change phone formatting and timestamps, so upload the original CSV exports directly.
 
+The preview reports how many empty register template rows it skipped. A row containing customer details, booking dates, or custom notes remains available for validation.
+
 ## How the import is priced
 
 - Parking uses full 24-hour periods from check-in, rounded up once. Each period uses the rate for its local start date. October 2026 is RM8 covered and RM5 uncovered. December 2026 is RM10 covered and RM7 uncovered. Other dates use RM10 covered and RM8 uncovered. Amounts are multiplied by booked bays.
@@ -29,7 +31,7 @@ The register determines which bookings exist. Supplemental matching uses the leg
 ## Staging procedure
 
 1. Push the reviewed commit to GitHub. If the branch uses `[skip render]`, deploy that commit to the staging Render service manually after applying the staging migration.
-2. Confirm staging Render points to the staging Supabase project. Verify the project reference in Supabase before applying pending migrations **through `202612060040_legacy_booking_history_import.sql`**, in order. Replace `STAGING_PROJECT_REF` in the commands below with that verified reference. If the project has manually applied migrations, reconcile the verified migration history first. Avoid rerunning migrations already reflected in that database.
+2. Confirm staging Render points to the staging Supabase project. Verify the project reference in Supabase before applying pending migrations through `202612060041_bound_legacy_import_fleet_preview.sql`, in order. Replace `STAGING_PROJECT_REF` in the commands below with that verified reference. If the project has manually applied migrations, reconcile the verified migration history first. Avoid rerunning migrations already reflected in that database.
 
    ```powershell
    npm exec -- supabase db push --dry-run --skip-vault --remote=STAGING_PROJECT_REF
@@ -46,7 +48,7 @@ The register determines which bookings exist. Supplemental matching uses the leg
 ## Production and final import
 
 1. Complete staging verification with a matching schema and retain the signed-off preview totals. Schedule the rollout and take a production Supabase backup.
-2. Verify the production project identifier and migration history. Apply any pending migrations through version 040 in order, and deploy the reviewed commit to production Render.
+2. Verify the production project identifier and migration history. Apply any pending migrations through version 041 in order, and deploy the reviewed commit to production Render.
 
    ```powershell
    npm exec -- supabase db push --dry-run --skip-vault --remote=PRODUCTION_PROJECT_REF
