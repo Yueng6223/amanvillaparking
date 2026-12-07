@@ -133,6 +133,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const boardRequests = [];
   const staffingQueueRequests = [];
   const dispatchResourceRequests = [];
+  const dispatchPlanRequests = [];
   const operationsRequests = [];
   const plannerAssignmentRequests = [];
   const parkingRequests = [];
@@ -349,6 +350,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const { p_job: id } = JSON.parse(Buffer.concat(chunks).toString());
+      if (request.url.endsWith("/admin_dispatch_job")) dispatchPlanRequests.push(id);
       if (id === slowPlanTrip.id && request.url.endsWith("/admin_dispatch_job")) {
         response.statusCode = 500;
         response.end(JSON.stringify({ code: "57014", message: "statement timeout" }));
@@ -1301,6 +1303,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(existing, new RegExp(`<option[^>]*value="${fleetDriver.id}" selected=""`));
   const slowPlan = await (await get("/admin/dispatch?job=" + slowPlanTrip.id, "admin")).text();
   assert.match(slowPlan, /<dialog[^>]*id="dispatch-editor"[^>]*>.*?AV-TEST-SLOW-PLAN.*?Refresh availability/s);
+  assert.deepEqual(dispatchPlanRequests, []);
 
   async function sendDispatchAction(name, args, role, requestPath = dispatchPath) {
     const [action] = Object.entries(references.node).find(([, record]) => record.exportedName === name);

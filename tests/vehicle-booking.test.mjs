@@ -108,8 +108,22 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   assert.equal(detail.staffing, "unassigned");
   const [{ id: extended }] = await rows("select id from public.shuttle_vehicle_capacity_profiles where vehicle_id=$1 and name='Extended seating'", [fleet.A]);
   const job = detail.jobs[0];
+  await db.exec("reset role");
+  await rows("update public.bookings set status='confirmed' where id=$1", [second.id]);
+  await rows("update public.shuttle_jobs set legacy_review_state='unverified' where booking_id=$1", [second.id]);
+  await role("authenticated");
+  await assert.rejects(estimate(at("03")), { code: "PR006", message: "Unresolved legacy shuttle capacity overlaps the requested interval" });
   await rows("select public.admin_save_dispatch($1,$2,$3,null)", [job.id, job.updated_at,
     JSON.stringify([{ vehicle_id: fleet.A, profile_id: extended, driver_id: null }])]);
+  await db.exec("reset role");
+  const [{ id: overlappingJob, updated_at: overlappingVersion }] = await rows(
+    "update public.shuttle_jobs set legacy_review_state=null where booking_id=$1 returning id, updated_at", [second.id]);
+  await role("authenticated");
+  await assert.rejects(rows("select public.admin_save_dispatch($1,$2,$3,null)", [overlappingJob, overlappingVersion,
+    JSON.stringify([{ vehicle_id: fleet.A, profile_id: extended, driver_id: null }])]), { code: "DS004", detail: "vehicle:assigned" });
+  await db.exec("reset role");
+  await rows("update public.bookings set status='pending_confirmation' where id=$1", [second.id]);
+  await role("authenticated");
   const [{ job: assigned }] = await rows("select public.admin_dispatch_job($1) as job", [job.id]);
   assert.equal(assigned.vehicle_plan[0].profile, "Extended seating");
   assert.equal(assigned.fully_staffed, false);

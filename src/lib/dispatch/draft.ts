@@ -23,13 +23,8 @@ export function draftPairs(job: DispatchJob, availability?: Availability | null)
   ];
   if (!availability) return [];
 
-  const plan = job.vehicle_plan ?? [];
-  const usePlan = plan.length > 0 && plan.every(item => {
-    const vehicle = availability.resources.vehicles.find(vehicle => vehicle.id === item.id && !vehicle.issue);
-    return !!profileFor(vehicle, item.profileId);
-  });
-  const suggested = usePlan ? plan : availability.suggestedVehicles;
-  const count = Math.min(100, Math.max(1, confirmed, plan.length, suggested.length, !suggested.length ? job.quoted_vehicle_count ?? 0 : 0));
+  const suggested = availability.suggestedVehicles;
+  const count = Math.min(100, Math.max(1, confirmed, suggested.length));
   return Array.from({ length: count }, (_, index) => ({
     key: `initial-${index}`, driverId: "", vehicleId: suggested[index]?.id ?? "", profileId: suggested[index]?.profileId ?? "",
   }));

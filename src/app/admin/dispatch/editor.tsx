@@ -47,8 +47,7 @@ export function DispatchEditor({ job, initial, closeHref, savedHref }: {
     && job.passengers != null && job.suitcases != null && job.small_suitcases != null
     && job.legacy_review_state !== "unverified" && job.legacy_review_state !== "historical";
   const dirty = original !== pairValues(pairs) || override || !!reason || allowIncomplete;
-  const plannedVehicleCount = job.vehicle_plan?.length ?? 0;
-  const required = job.confirmed_vehicle_count ?? (plannedVehicleCount || availability?.suggestedVehicles.length || null);
+  const required = job.confirmed_vehicle_count ?? (availability?.suggestedVehicles.length || null);
   const intervalStart = availability?.interval.start ?? job.dispatch_start;
   const intervalEnd = availability?.interval.end ?? job.dispatch_end;
   const estimatedMinutes = intervalStart && intervalEnd ? Math.ceil((Date.parse(intervalEnd) - Date.parse(intervalStart)) / 60_000) : null;
@@ -204,7 +203,6 @@ export function DispatchEditor({ job, initial, closeHref, savedHref }: {
 
         {checkError && <p role="alert" className={warning}>{checkError}</p>}
         {stale && !closing && <p role="alert" className={warning}>This trip changed. Close and reopen it to get the latest assignments.</p>}
-        {job.vehicle_warning && <p role="alert" className={warning}>{job.vehicle_warning}</p>}
         {!job.past && job.assignment_conflict && <p role="alert" className={warning}>{job.assignment_conflict}</p>}
         {!job.editable && <p className="text-sm text-slate-600">
           {job.past ? "This trip is in the past. No dispatch is required."
@@ -267,8 +265,6 @@ export function DispatchEditor({ job, initial, closeHref, savedHref }: {
             {!availability && job.pairs.map(pair => <p key={pair.id}>{pair.driver_name ?? "Driver missing"} · {pair.vehicle_name ?? "Vehicle missing"}
               {pair.profile_name && ` · ${pair.profile_name}`}{pair.driver_issue && ` · Driver: ${resourceIssues[pair.driver_issue]}`}
               {pair.vehicle_issue && ` · Vehicle: ${resourceIssues[pair.vehicle_issue]}`}</p>)}
-            {job.quoted_vehicle_count != null && plannedVehicleCount > job.quoted_vehicle_count &&
-              <p className="text-amber-900">This trip requires more vehicles than the customer’s quote.</p>}
             {availability && <>
               <div>
                 <p>Draft capacity {capacities.seats} / {availability.passengers} passengers · {capacities.large} / {availability.suitcases} large and {capacities.small} / {availability.smallSuitcases} small luggage</p>

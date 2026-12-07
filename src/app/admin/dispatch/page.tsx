@@ -6,7 +6,7 @@ import { Card, PageHeader } from "@/components/ui";
 import { isUuid } from "@/lib/admin-bookings/input";
 import { requirePageRole } from "@/lib/auth/authorize";
 import { dispatchAvailability } from "@/lib/dispatch/availability";
-import { readDispatchJob, readDispatchPlan } from "@/lib/dispatch/job";
+import { readDispatchJob } from "@/lib/dispatch/job";
 import { isOpenTrip, matchesDispatchFilter, readDispatchBoard, readStaffingQueue, readTripReports, tripNeedsAttention, upcomingTrips } from "@/lib/dispatch/board";
 import { dispatchFilters, type DispatchJob } from "@/lib/dispatch/model";
 import { addDays, weekStart } from "@/lib/operations/dates";
@@ -66,13 +66,10 @@ function WeekOverview({ from, reports, href }: {
 async function SelectedTrip({ client, id, closeHref, savedHref }: {
   client: Awaited<ReturnType<typeof requirePageRole>>; id: string; closeHref: string; savedHref: string;
 }) {
-  const { job, canLoadPlan } = await readDispatchJob(client, id);
+  const job = await readDispatchJob(client, id);
   if (!job) return <DispatchJobFeedback closeHref={closeHref} failed />;
-  const [details, initial] = await Promise.all([
-    canLoadPlan && job.editable ? readDispatchPlan(client, job) : job,
-    job.editable ? dispatchAvailability(client, job) : {},
-  ]);
-  return <DispatchEditor key={id} job={details} initial={initial} closeHref={closeHref} savedHref={savedHref} />;
+  const initial = job.editable ? await dispatchAvailability(client, job) : {};
+  return <DispatchEditor key={id} job={job} initial={initial} closeHref={closeHref} savedHref={savedHref} />;
 }
 
 async function DispatchPageContent({ searchParams }: { searchParams: Promise<Query> }) {

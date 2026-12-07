@@ -43,16 +43,15 @@ test("a new multi-vehicle draft prefills vehicles and profiles but leaves driver
   assert.deepEqual(draftPairs({ pairs: [] }, null), []);
 });
 
-test("editing retains saved assignments and a new draft skips unavailable reservation choices", () => {
+test("editing retains saved assignments and a new draft uses trip availability", () => {
   const saved = { id: "assignment", driver_id: "driver", vehicle_id: "saved-van", capacity_profile_id: "saved-profile" };
   const suggestedVehicles = [{ id: "available-van", profileId: "standard" }];
-  const resources = { vehicles: [{ id: "reserved-van", issue: "unavailable" }] };
   const vehicle_plan = [{ id: "reserved-van", profileId: "reserved-profile" }, { id: "second-van", profileId: "second-profile" }];
-  const availability = { resources, suggestedVehicles };
+  const availability = { suggestedVehicles };
   assert.deepEqual(draftPairs({ pairs: [saved], vehicle_plan }, availability), [
     { key: "assignment", driverId: "driver", vehicleId: "saved-van", profileId: "saved-profile" },
   ]);
-  assert.deepEqual(draftPairs({ pairs: [], vehicle_plan }, availability).map(row => row.vehicleId), ["available-van", ""]);
+  assert.deepEqual(draftPairs({ pairs: [], vehicle_plan }, availability).map(row => row.vehicleId), ["available-van"]);
 });
 
 test("the confirmed count sets the minimum recommendation and draft size", () => {
