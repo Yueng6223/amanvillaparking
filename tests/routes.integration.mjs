@@ -552,7 +552,12 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const bookingHtmlPublic = await publicBook.text();
   function assertParkingReservation(html) {
     assert.match(html, /Parking availability/);
-    assert.match(html, /Select your check-in date/);
+    assert.match(html, /Select your parking entry date/);
+    for (const label of ["Parking Entry", "Parking Exit"]) {
+      assert.ok(html.includes(`>${label}</legend>`));
+      assert.ok(html.includes(`aria-label="${label} Date,`));
+      assert.ok(html.includes(`aria-label="${label} Time"`));
+    }
     assert.match(html, /Parking dates and times/);
     assert.match(html, /Billable parking days/);
     for (const name of ["startDate", "startTime", "endDate", "endTime"]) {

@@ -35,10 +35,10 @@ export function BookingCalendar({ dates, change, type, spaces, customer, languag
       low: "Masih banyak petak", medium: "Petak terhad", high: "Petak sangat terhad", closed: "Tidak tersedia",
       shortage: "Petak tidak mencukupi untuk bilangan kenderaan yang dipilih.",
       load: "Memuatkan ketersediaan...", error: "Ketersediaan gagal dimuatkan. Cuba muat semula." }
-    : { title: "Parking availability", prev: "Previous month", next: "Next month", first: "Select your check-in date", last: "Select your check-out date",
-      in: "Check-in", out: "Check-out", placeholder: "Choose a date", clear: "Clear dates", past: "Past date",
+    : { title: "Parking availability", prev: "Previous month", next: "Next month", first: "Select your parking entry date", last: "Select your parking exit date",
+      in: t.start, out: t.end, placeholder: "Choose a date", clear: "Clear dates", past: "Past date",
       details: "Parking dates and times", complete: "Dates selected", duration: "Billable parking days",
-      early: "Before check-in",
+      early: "Before parking entry",
       low: "Plenty of spaces", medium: "Limited spaces", high: "Very limited spaces", closed: "Unavailable",
       shortage: "Too few spaces for the selected number of vehicles.",
       load: "Loading availability...", error: "Availability could not be loaded. Refresh to try again." };
@@ -192,7 +192,7 @@ export function BookingCalendar({ dates, change, type, spaces, customer, languag
         </dl>
         {days !== undefined && !days?.length && <p role="status" className="text-sm text-red-700">{labels.error}</p>}
         {badOrder && <p role="status" className="text-sm text-red-700">{language === "ms"
-          ? "Masa keluar mesti selepas masa masuk." : "Check-out must be after check-in."}</p>}
+          ? "Masa keluar mesti selepas masa masuk." : "Parking exit must be after parking entry."}</p>}
         {available === false && <p role="status" className="text-sm text-red-700">{t.errors.capacity}</p>}
         {!customer && available !== false && selectedLowCapacity && <p role="status" className="text-sm text-amber-800">
           A selected day has limited capacity. Availability is checked for the exact parking times at Review.
