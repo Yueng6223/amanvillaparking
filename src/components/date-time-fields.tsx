@@ -1,6 +1,11 @@
 const halfHours = Array.from({ length: 48 }, (_, slot) =>
   String(Math.floor(slot / 2)).padStart(2, "0") + (slot % 2 === 0 ? ":00" : ":30"));
 
+function timeLabel(time: string) {
+  const hour = Number(time.slice(0, 2)) % 24;
+  return `${time} (${hour % 12 || 12}${time.slice(2)}${hour < 12 ? "a.m." : "p.m."})`;
+}
+
 type TimeSelectProps = {
   name: string;
   className: string;
@@ -22,7 +27,7 @@ export function TimeSelect({ name, className, defaultValue = "", required, allow
   return (
     <select name={name} className={className} aria-label={label} defaultValue={value === undefined ? current : undefined} value={value} onChange={onChange ? event => onChange(event.target.value) : undefined} required={required}>
       <option value="">{placeholder}</option>
-      {options.map(time => <option key={time} value={time}>{time}</option>)}
+      {options.map(time => <option key={time} value={time}>{timeLabel(time)}</option>)}
     </select>
   );
 }
@@ -37,7 +42,7 @@ export function DateTimeFields({ name, label, className, defaultValue = "", requ
   return (
     <fieldset className="min-w-0">
       <legend className="text-sm font-medium">{label}</legend>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
         <input name={name + "Date"} type="date" className={className + " min-w-0"}
           aria-label={label + " (" + dateLabel + ")"} defaultValue={value === undefined ? date : undefined}
           value={value === undefined ? undefined : date ?? ""} onChange={onChange ? event => onChange(event.target.value + "T" + (time ?? "")) : undefined}

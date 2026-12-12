@@ -582,9 +582,18 @@ test("production routes enforce authorization and private caching", { timeout: 3
     assert.match(select, /value="MY" selected="">MY \(\+60\)/);
     assert.match(select, /value="SG">SG \(\+65\)/);
   }
-  assert.match(bookingHtmlPublic, /<select[^>]*name="startTime"/);
-  assert.match(bookingHtmlPublic, /<option value="10:30">10:30<\/option>/);
-  assert.doesNotMatch(bookingHtmlPublic, /<option value="10:15">/);
+  for (const field of ["startTime", "endTime"]) {
+    const select = bookingHtmlPublic.match(new RegExp('<select[^>]*name="' + field + '"[^>]*>(.*?)</select>'))?.[1];
+    assert.ok(select);
+    assert.equal((select.match(/<option value="\d{2}:\d{2}"/g) ?? []).length, 48);
+    for (const [value, clock] of [
+      ["00:00", "12:00a.m."], ["09:00", "9:00a.m."], ["10:30", "10:30a.m."],
+      ["12:00", "12:00p.m."], ["12:30", "12:30p.m."], ["17:00", "5:00p.m."], ["23:30", "11:30p.m."],
+    ]) {
+      assert.ok(select.includes(`<option value="${value}">${value} (${clock})</option>`), field + " " + value);
+    }
+    assert.doesNotMatch(select, /<option value="10:15">/);
+  }
   const manifest = JSON.parse(await readFile(".next/server/app/book/page/server-reference-manifest.json", "utf8"));
   const form = new FormData();
   const startDate = new Date(Date.now() + 86400000).toISOString().slice(0, 10);

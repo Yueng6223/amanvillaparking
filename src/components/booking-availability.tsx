@@ -169,7 +169,7 @@ export function BookingCalendar({ dates, change, type, spaces, customer, languag
           const dateValue = date ? fieldDate.format(new Date(date + "T00:00:00Z")) : labels.placeholder;
           return <fieldset key={name} className="min-w-0">
             <legend className="mb-1.5 text-sm font-semibold text-slate-800">{fieldLabel}</legend>
-            <div className="grid grid-cols-2 items-end gap-2">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] items-end gap-2">
               <div className="min-w-0">
                 <span className="mb-1 block text-xs text-slate-600">{t.dateLabel}</span>
                 <button type="button" aria-label={fieldLabel + " " + t.dateLabel + ", " + dateValue}
