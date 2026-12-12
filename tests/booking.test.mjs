@@ -224,3 +224,21 @@ test("validates both customer contact numbers and stores international numbers i
   input.delete("phone");
   assert.deepEqual(validateBooking(input, now), { ok: false, error: "primaryPhone" });
 });
+
+test("country selectors normalize each local number independently", () => {
+  const input = form();
+  input.set("phoneCountry", "MY");
+  input.set("secondaryPhoneCountry", "SG");
+  assert.equal(validateBooking(input, now).booking.secondaryPhone, null);
+  input.set("secondaryPhone", "8123 4567");
+  const { booking } = validateBooking(input, now);
+  assert.equal(booking.phone, "+60123456789");
+  assert.equal(booking.secondaryPhone, "+6581234567");
+  input.set("phoneCountry", "GB");
+  input.set("phone", "020 7946 0958");
+  assert.equal(validateBooking(input, now).booking.phone, "+442079460958");
+  input.set("secondaryPhone", "+44 20 7946 0958");
+  assert.equal(validateBooking(input, now).error, "duplicatePhone");
+  input.set("phoneCountry", "XX");
+  assert.equal(validateBooking(input, now).error, "primaryPhone");
+});

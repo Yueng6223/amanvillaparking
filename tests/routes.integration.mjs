@@ -576,6 +576,11 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.equal((await get(shuttleQuery + "-2")).status, 400);
   assert.equal(aggregate.headers.get("cache-control"), "no-store");
   assert.deepEqual(await aggregate.json(), [{ day: "2033-01-01", remaining: 97, percent: 3, closed: false }]);
+  for (const field of ["phoneCountry", "secondaryPhoneCountry"]) {
+    const select = bookingHtmlPublic.match(new RegExp('<select[^>]*name="' + field + '"[^>]*>(.*?)</select>'))?.[1];
+    assert.match(select, /value="MY" selected="">\+60 MY/);
+    assert.match(select, /value="SG">\+65 SG/);
+  }
   assert.match(bookingHtmlPublic, /<select[^>]*name="startTime"/);
   assert.match(bookingHtmlPublic, /<option value="10:30">10:30<\/option>/);
   assert.doesNotMatch(bookingHtmlPublic, /<option value="10:15">/);
@@ -584,7 +589,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const startDate = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
   const endDate = new Date(Date.now() + 172800000).toISOString().slice(0, 10);
   for (const [key, value] of Object.entries({
-    name: "Test Guest", phone: "+60123456789", secondaryPhone: "+44 20 7946 0958", parkingType: "covered", spaces: "1",
+    name: "Test Guest", phone: "0123456789", phoneCountry: "MY", secondaryPhone: "020 7946 0958", secondaryPhoneCountry: "GB", parkingType: "covered", spaces: "1",
     startDate, startTime: "09:00", endDate, endTime: "09:30", plate: "ABC123", model: "Myvi", departure: "no", return: "no",
     submissionKey: "00000000-0000-4000-8000-000000000099", language: "ms", paymentStatus: "paid",
   })) form.set(key, value);
