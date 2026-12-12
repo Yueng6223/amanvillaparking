@@ -576,10 +576,11 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.equal((await get(shuttleQuery + "-2")).status, 400);
   assert.equal(aggregate.headers.get("cache-control"), "no-store");
   assert.deepEqual(await aggregate.json(), [{ day: "2033-01-01", remaining: 97, percent: 3, closed: false }]);
+  assert.equal(bookingHtmlPublic.match(/<span aria-hidden="true">\+60<\/span>/g)?.length, 2);
   for (const field of ["phoneCountry", "secondaryPhoneCountry"]) {
     const select = bookingHtmlPublic.match(new RegExp('<select[^>]*name="' + field + '"[^>]*>(.*?)</select>'))?.[1];
-    assert.match(select, /value="MY" selected="">\+60 MY/);
-    assert.match(select, /value="SG">\+65 SG/);
+    assert.match(select, /value="MY" selected="">MY \(\+60\)/);
+    assert.match(select, /value="SG">SG \(\+65\)/);
   }
   assert.match(bookingHtmlPublic, /<select[^>]*name="startTime"/);
   assert.match(bookingHtmlPublic, /<option value="10:30">10:30<\/option>/);
