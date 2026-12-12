@@ -1,3 +1,5 @@
+import { RequiredMark } from "./ui";
+
 const halfHours = Array.from({ length: 48 }, (_, slot) =>
   String(Math.floor(slot / 2)).padStart(2, "0") + (slot % 2 === 0 ? ":00" : ":30"));
 
@@ -32,16 +34,16 @@ export function TimeSelect({ name, className, defaultValue = "", required, allow
   );
 }
 
-export function DateTimeFields({ name, label, className, defaultValue = "", required, dateLabel = "Date",
+export function DateTimeFields({ name, label, className, defaultValue = "", required, markRequired, dateLabel = "Date",
   timeLabel = "Time", timePlaceholder, value, onChange }: {
   name: string; label: string; className: string; defaultValue?: string; required?: boolean;
-  dateLabel?: string; timeLabel?: string; timePlaceholder?: string;
+  markRequired?: boolean; dateLabel?: string; timeLabel?: string; timePlaceholder?: string;
   value?: string; onChange?: (value: string) => void;
 }) {
   const [date, time] = (value ?? defaultValue).split("T");
   return (
     <fieldset className="min-w-0">
-      <legend className="text-sm font-medium">{label}</legend>
+      <legend className="text-sm font-medium">{label}{required && markRequired && <RequiredMark />}</legend>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
         <input name={name + "Date"} type="date" className={className + " min-w-0"}
           aria-label={label + " (" + dateLabel + ")"} defaultValue={value === undefined ? date : undefined}

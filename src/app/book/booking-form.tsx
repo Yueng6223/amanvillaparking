@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, useTransition, type FormEvent, type ReactElement, type ReactNode } from "react";
 import { BookingCalendar, emptyDates, PriceBreakdown, useBookingPreview } from "@/components/booking-availability";
 import type { BookingQuote, ParkingType } from "@/lib/booking/pricing";
 import { transferCopy, type ShuttleDirection } from "@/lib/booking/transfers";
 import { DateTimeFields } from "@/components/date-time-fields";
 import { BookingPhoneFields } from "@/components/booking-phone-fields";
-import { Card } from "@/components/ui";
+import { Card, RequiredMark } from "@/components/ui";
 import { copy } from "@/lib/booking/copy";
 import { bookingPhones } from "@/lib/booking/phone.mjs";
 import { submissionStorageKey } from "@/lib/booking/receipt";
@@ -21,8 +21,8 @@ const input = "mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 bg-whit
 const grid = "grid gap-4 sm:grid-cols-2";
 const button = "min-h-11 rounded-lg bg-teal-700 px-5 py-2.5 font-semibold text-white hover:bg-teal-800 disabled:opacity-60";
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="block text-sm font-medium text-slate-800">{label}{children}</label>;
+function Field({ label, children }: { label: string; children: ReactElement<{ required?: boolean }> }) {
+  return <label className="block text-sm font-medium text-slate-800">{label}{children.props.required && <RequiredMark />}{children}</label>;
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -53,10 +53,10 @@ function ShuttleFields({ direction, t, language, routes, enabled, onEnabledChang
   return (
     <Section title={t[direction]}>
       <fieldset>
-        <legend className="text-sm font-medium">{t.required}</legend>
+        <legend className="text-sm font-medium">{t.required}<RequiredMark /></legend>
         <div className="mt-2 flex gap-5">
-          <label className="flex items-center gap-2"><input type="radio" name={direction} value="no" checked={!enabled} onChange={() => onEnabledChange(false)} />{t.no}</label>
-          <label className="flex items-center gap-2"><input type="radio" name={direction} value="yes" checked={enabled} onChange={() => onEnabledChange(true)} />{t.yes}</label>
+          <label className="flex items-center gap-2"><input type="radio" required name={direction} value="no" checked={!enabled} onChange={() => onEnabledChange(false)} />{t.no}</label>
+          <label className="flex items-center gap-2"><input type="radio" required name={direction} value="yes" checked={enabled} onChange={() => onEnabledChange(true)} />{t.yes}</label>
         </div>
       </fieldset>
       {enabled && <>
@@ -64,7 +64,7 @@ function ShuttleFields({ direction, t, language, routes, enabled, onEnabledChang
           <Field label={t.origin}>{fixedOrigin ? fixedLocation : locationSelect}</Field>
           <Field label={t.destination}>{fixedOrigin ? locationSelect : fixedLocation}</Field>
           <DateTimeFields value={manualPickup ?? pickup} onChange={setManualPickup}
-            label={t.pickup} name={direction + "Pickup"} className={input} required
+            markRequired label={t.pickup} name={direction + "Pickup"} className={input} required
             dateLabel={t.dateLabel} timeLabel={t.timeLabel} timePlaceholder={t.selectTime} />
         </div>
         {!availableRoutes.length && <p role="status" className="text-sm text-slate-600">{t.noRoutes}</p>}
@@ -211,6 +211,9 @@ export function BookingForm({ routes }: { routes: ShuttleRoute[] }) {
           <button type="button" lang="ms" aria-pressed={language === "ms"} onClick={() => setLanguage("ms")} className="rounded-lg border px-3 py-2 text-sm aria-pressed:border-teal-700 aria-pressed:bg-teal-50">Bahasa Malaysia</button>
         </div>
       </div>
+      <p className="mb-3 text-sm font-semibold text-slate-800">
+        {language === "ms" ? <>Ruangan bertanda<RequiredMark /> wajib diisi.</> : <>Fields marked<RequiredMark /> are required.</>}
+      </p>
       <form onSubmit={handleReview} onChange={() => setError(null)}>
         <fieldset disabled={pending} className="space-y-4 disabled:opacity-85">
           <div hidden aria-hidden="true"><input name="website" tabIndex={-1} autoComplete="off" /></div>
@@ -218,13 +221,13 @@ export function BookingForm({ routes }: { routes: ShuttleRoute[] }) {
             <div className={grid}>
               <Field label={t.name}><input className={input} name="name" autoComplete="name" minLength={2} maxLength={120} required /></Field>
               <Field label={t.email}><input className={input} name="email" type="email" autoComplete="email" maxLength={254} /></Field>
-              <BookingPhoneFields input={input} language={language} />
+              <BookingPhoneFields markRequired input={input} language={language} />
             </div>
           </Section>
           <Section title={t.parking}>
             <div className={grid}>
-              <Field label={t.type}><select className={input} name="parkingType" value={type} onChange={event => setType(event.target.value as ParkingType)}><option value="covered">{t.covered}</option><option value="uncovered">{t.uncovered}</option></select></Field>
-              <Field label={t.spaces}><select className={input} name="spaces" value={spaces} onChange={event => setSpaces(Number(event.target.value))}>
+              <Field label={t.type}><select className={input} name="parkingType" required value={type} onChange={event => setType(event.target.value as ParkingType)}><option value="covered">{t.covered}</option><option value="uncovered">{t.uncovered}</option></select></Field>
+              <Field label={t.spaces}><select className={input} name="spaces" required value={spaces} onChange={event => setSpaces(Number(event.target.value))}>
                 {Array.from({ length: maxSpaces }, (_, i) => i + 1).map(count => <option key={count}>{count}</option>)}
               </select></Field>
             </div>
@@ -246,11 +249,12 @@ export function BookingForm({ routes }: { routes: ShuttleRoute[] }) {
             onEnabledChange={setReturning} pickup={dates.endDate + "T" + dates.endTime} />
           <Section title={t.review}>
             {!review && error && <p role="alert" className="text-sm font-medium text-red-700">{t.errors[error]}</p>}
-            {preview.data?.quote && <PriceBreakdown quote={preview.data.quote} language={language} parkingOnly />}
+            {preview.data?.available && preview.data.quote && <PriceBreakdown quote={preview.data.quote} language={language} parkingOnly />}
             {(departure || returning) && <p className="text-sm text-slate-700">{t.shuttlePricingPending}</p>}
             {!review && preview.loading && <p role="status" className="text-sm">{t.checking}</p>}
             {!review && preview.error && <p role="status" className="text-sm text-red-700">{t.errors[preview.error]}</p>}
-            <button className={button} type="submit" disabled={preview.loading}>{pending && !review ? t.checking : t.check}</button>
+            {!review && !error && preview.data?.available === false && <p role="status" className="text-sm font-medium text-red-700">{t.errors.capacity}</p>}
+            <button className={button} type="submit" disabled={preview.loading || preview.data?.available === false}>{pending && !review ? t.checking : t.check}</button>
           </Section>
         </fieldset>
       </form>
@@ -264,7 +268,7 @@ export function BookingForm({ routes }: { routes: ShuttleRoute[] }) {
           <PriceBreakdown quote={review.quote} language={language} parkingOnly />
           <details className="text-sm"><summary className="cursor-pointer font-medium">{t.terms}</summary><p className="mt-2 text-slate-700">{t.termsText}</p></details>
           <details className="text-sm"><summary className="cursor-pointer font-medium">{t.privacy}</summary><p className="mt-2 text-slate-700">{t.privacyText}</p></details>
-          <label className="flex items-start gap-2 text-sm"><input key={JSON.stringify(review.quote)} className="mt-1" type="checkbox" name="accept" required disabled={pending} />{t.accept}</label>
+          <label className="flex items-start gap-2 text-sm"><input key={JSON.stringify(review.quote)} className="mt-1" type="checkbox" name="accept" required disabled={pending} /><span>{t.accept}<RequiredMark /></span></label>
           {error && <p role="alert" className="text-sm font-medium text-red-700">{t.errors[error]}</p>}
           <div className="flex flex-wrap items-center gap-3">
             <button type="button" disabled={pending}

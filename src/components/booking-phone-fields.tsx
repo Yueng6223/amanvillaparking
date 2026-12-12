@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
+import { RequiredMark } from "./ui";
 import { ChevronDown } from "lucide-react";
 import { getCountries, getCountryCallingCode } from "libphonenumber-js/max";
 import type { Language } from "@/lib/booking/validation";
@@ -23,8 +24,8 @@ function optionsFor(language: Language) {
 
 const countryOptions = { en: optionsFor("en"), ms: optionsFor("ms") };
 
-function PhoneField({ input, name, label, initial, language }: {
-  input: string; name: "phone" | "secondaryPhone"; label: string; initial: string; language: Language;
+function PhoneField({ input, name, label, initial, language, markRequired }: {
+  input: string; name: "phone" | "secondaryPhone"; label: string; initial: string; language: Language; markRequired?: boolean;
 }) {
   const [saved] = useState(() => splitBookingPhone(initial));
   const [country, setCountry] = useState(saved.country);
@@ -34,7 +35,7 @@ function PhoneField({ input, name, label, initial, language }: {
   const section = primary ? "section-primary" : "section-secondary";
   const t = copy[language];
   return <div className="min-w-0 text-sm font-medium text-slate-800">
-    <label htmlFor={name}>{label}</label>
+    <label htmlFor={name}>{label}{primary && markRequired && <RequiredMark />}</label>
     <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2">
       <div className={input + " relative flex items-center justify-between focus-within:outline-2 focus-within:outline-teal-700"}>
         <span aria-hidden="true">{`+${selected.code}`}</span>
@@ -62,12 +63,12 @@ function PhoneField({ input, name, label, initial, language }: {
   </div>;
 }
 
-export function BookingPhoneFields({ input, primary = "", secondary = "", language = "en" }: {
-  input: string; primary?: string; secondary?: string; language?: Language;
+export function BookingPhoneFields({ input, primary = "", secondary = "", language = "en", markRequired }: {
+  input: string; primary?: string; secondary?: string; language?: Language; markRequired?: boolean;
 }) {
   const t = copy[language];
   return <>
-    <PhoneField input={input} name="phone" initial={primary} label={t.phone} language={language} />
+    <PhoneField input={input} name="phone" markRequired={markRequired} initial={primary} label={t.phone} language={language} />
     <PhoneField input={input} name="secondaryPhone" initial={secondary} label={t.secondaryPhone} language={language} />
     <p className="text-xs text-slate-600 sm:col-span-2">{t.phoneHint}</p>
   </>;

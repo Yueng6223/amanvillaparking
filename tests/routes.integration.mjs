@@ -565,6 +565,17 @@ test("production routes enforce authorization and private caching", { timeout: 3
     }
   }
   assertParkingReservation(bookingHtmlPublic);
+  const marker = '<span aria-hidden="true" class="font-bold text-red-600"> *</span>';
+  assert.ok(bookingHtmlPublic.includes("Fields marked" + marker + " are required."));
+  for (const label of ["Full name", "Primary phone number", "Parking type", "Parking spaces", "Plate number", "Vehicle model"]) {
+    assert.ok(bookingHtmlPublic.includes(label + marker), label);
+  }
+  for (const label of ["Date", "Time", "Shuttle required?"]) {
+    assert.equal(bookingHtmlPublic.split(">" + label + marker).length - 1, 2, label);
+  }
+  for (const label of ["Email (optional)", "Secondary phone number (optional)"]) {
+    assert.ok(bookingHtmlPublic.includes(label) && !bookingHtmlPublic.includes(label + marker));
+  }
   assert.match(bookingHtmlPublic, /<dialog[^>]*aria-labelledby="booking-review-heading"/);
   assert.match(bookingHtmlPublic, /<input[^>]*name="secondaryPhone"/);
   assert.doesNotMatch(bookingHtmlPublic, /Availability is subject to staff confirmation/);

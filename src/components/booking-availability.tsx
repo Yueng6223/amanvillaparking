@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { RequiredMark } from "./ui";
+import { ParkingPlanNotice } from "./parking-plan";
 import { TimeSelect } from "@/components/date-time-fields";
 import { parsePreview, type BookingQuote, type ParkingType, type ShuttleQuote } from "@/lib/booking/pricing";
 import { loadPricePreview, type PricePreviewResult } from "@/lib/booking/price-preview";
@@ -120,13 +122,15 @@ export function BookingCalendar({ dates, change, type, spaces, customer, languag
             const between = day.day > dates.startDate && day.day < dates.endDate && Boolean(dates.startDate);
             const early = target === "endDate" && day.day < dates.startDate;
             const unavailable = tone === "closed" || (customer && short);
-            const disabled = !target || past || early || (customer && unavailable);
+            // Customers can inspect alternatives on full dates. Review still checks the requested type.
+            const disabled = !target || past || early;
             const availability = short && tone !== "closed" ? labels.shortage : labels[tone];
             const endpoint = checkIn && checkOut ? "IN/OUT" : checkIn ? "IN" : "OUT";
             const status = [past ? labels.past : availability, early && !past && labels.early,
               checkIn && labels.in, checkOut && labels.out].filter(Boolean).join(", ");
             const indicator = colors[unavailable ? "closed" : tone].dot;
             const highlight = past ? "bg-transparent text-[#B0B7C3]"
+              : customer && unavailable && (selected || between) ? "bg-amber-100 text-amber-950 ring-1 ring-inset ring-amber-500"
               : selected ? "bg-[#115E59] text-white"
               : between ? "bg-[#CCFBF1] text-[#115E59]"
               : colors[unavailable ? "closed" : tone].cell;
@@ -171,15 +175,16 @@ export function BookingCalendar({ dates, change, type, spaces, customer, languag
             <legend className="mb-1.5 text-sm font-semibold text-slate-800">{fieldLabel}</legend>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] items-end gap-2">
               <div className="min-w-0">
-                <span className="mb-1 block text-xs text-slate-600">{t.dateLabel}</span>
-                <button type="button" aria-label={fieldLabel + " " + t.dateLabel + ", " + dateValue}
+                <span className="mb-1 block text-xs text-slate-600">{t.dateLabel}{customer && <RequiredMark />}</span>
+                <button type="button" aria-label={fieldLabel + " " + t.dateLabel + ", " + dateValue
+                  + (customer ? language === "ms" ? ", wajib" : ", required" : "")}
                   aria-pressed={target === field} disabled={name === "end" && !dates.startDate}
                   className={dateControl + " text-left aria-pressed:border-teal-700 aria-pressed:bg-teal-50 aria-pressed:ring-1 aria-pressed:ring-teal-700 disabled:cursor-not-allowed " + (date ? "font-medium text-slate-950" : "text-slate-500")}
                   onClick={() => activate(field)}>{dateValue}</button>
                 <input type="hidden" name={field} value={date} />
               </div>
               <label className="min-w-0">
-                <span className="mb-1 block text-xs text-slate-600">{t.timeLabel}</span>
+                <span className="mb-1 block text-xs text-slate-600">{t.timeLabel}{customer && <RequiredMark />}</span>
                 <TimeSelect name={name + "Time"} label={fieldLabel + " " + t.timeLabel} className={dateControl} required value={dates[`${name}Time`]}
                   onChange={value => change({ ...dates, [name + "Time"]: value })} placeholder={t.selectTime} />
               </label>
@@ -193,7 +198,11 @@ export function BookingCalendar({ dates, change, type, spaces, customer, languag
         {days !== undefined && !days?.length && <p role="status" className="text-sm text-red-700">{labels.error}</p>}
         {badOrder && <p role="status" className="text-sm text-red-700">{language === "ms"
           ? "Masa keluar mesti selepas masa masuk." : "Parking exit must be after parking entry."}</p>}
-        {available === false && <p role="status" className="text-sm text-red-700">{t.errors.capacity}</p>}
+        {customer && dates.startDate && dates.endDate && !badOrder &&
+          <ParkingPlanNotice key={[dates.startDate, dates.endDate, type, spaces].join("/")}
+            first={dates.startDate} last={dates.endDate} type={type} spaces={spaces}
+            language={language} available={available} />}
+        {!customer && available === false && <p role="status" className="text-sm text-red-700">{t.errors.capacity}</p>}
         {!customer && available !== false && selectedLowCapacity && <p role="status" className="text-sm text-amber-800">
           A selected day has limited capacity. Availability is checked for the exact parking times at Review.
         </p>}
