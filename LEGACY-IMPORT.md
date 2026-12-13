@@ -13,7 +13,7 @@ The register determines which bookings exist. Supplemental matching uses the leg
 
 The preview reports how many empty register template rows it skipped. A row containing customer details, booking dates, or custom notes remains available for validation.
 
-The number in the CSV booking ID becomes the displayed booking reference, padded to at least six digits. For example, `AVP-0212` becomes `AVP-000212`. The original CSV ID stays searchable. A reference already reserved for another booking blocks that row in the preview.
+The number in the CSV booking ID becomes the displayed booking reference, padded to at least six digits. For example, `AVP-0212` becomes `AVP-000212`. The original CSV ID stays searchable. A reference held by another existing booking blocks that row in the preview. Permanently deleting a booking releases its numbers for reuse.
 
 ## How the import is priced
 
@@ -33,7 +33,7 @@ The number in the CSV booking ID becomes the displayed booking reference, padded
 ## Staging procedure
 
 1. Push the reviewed commit to GitHub. If the branch uses `[skip render]`, deploy that commit to the staging Render service manually after applying the staging migration.
-2. Confirm staging Render points to the staging Supabase project. Verify the project reference in Supabase before applying pending migrations through `202612060042_legacy_import_booking_references.sql`, in order. Replace `STAGING_PROJECT_REF` in the commands below with that verified reference. If the project has manually applied migrations, reconcile the verified migration history first. Avoid rerunning migrations already reflected in that database.
+2. Confirm staging Render points to the staging Supabase project. Verify the project reference in Supabase before applying pending migrations through `202612120044_release_deleted_booking_references.sql`, in order. Replace `STAGING_PROJECT_REF` in the commands below with that verified reference. If the project has manually applied migrations, reconcile the verified migration history first. Avoid rerunning migrations already reflected in that database.
 
    ```powershell
    npm exec -- supabase db push --dry-run --skip-vault --remote=STAGING_PROJECT_REF
@@ -50,7 +50,7 @@ The number in the CSV booking ID becomes the displayed booking reference, padded
 ## Production and final import
 
 1. Complete staging verification with a matching schema and retain the signed-off preview totals. Schedule the rollout and take a production Supabase backup.
-2. Verify the production project identifier and migration history. Apply any pending migrations through version 042 in order, and deploy the reviewed commit to production Render. Migration 042 also corrects the displayed reference on earlier version-40 imports where the padded reference can be claimed safely. Existing UUIDs, search aliases, manual reference edits, and claims owned by another booking remain intact. Reference changes appear in the booking audit history and count as edits for the existing batch rollback guard.
+2. Verify the production project identifier and migration history. Apply any pending migrations through version 044 in order, and deploy the reviewed commit to production Render. Migration 042 corrects the displayed reference on earlier version-40 imports where the padded reference can be claimed safely. Existing UUIDs, search aliases, manual reference edits, and claims owned by another booking remain intact. Reference changes appear in the booking audit history and count as edits for the existing batch rollback guard. Migration 044 frees numbers still held by deleted bookings and applies the same rule to future deletions.
 
    ```powershell
    npm exec -- supabase db push --dry-run --skip-vault --remote=PRODUCTION_PROJECT_REF
@@ -76,4 +76,4 @@ order by b.legacy_booking_id;
 
 ## Production rollback
 
-Open the affected batch in **Import history**. Read the resulting impact, type the exact batch UUID, and select **Roll back batch**. The transaction removes only records written by that batch and verifies that later operational changes are absent. A booking updated, assigned, paid, deleted or otherwise changed after import blocks batch rollback. For a blocked production batch, keep the audit trail and reconcile affected bookings individually with the administrator and payment records. Used primary booking numbers remain reserved.
+Open the affected batch in **Import history**. Read the resulting impact, type the exact batch UUID, and select **Roll back batch**. The transaction removes only records written by that batch and verifies that later operational changes are absent. A booking updated, assigned, paid, deleted or otherwise changed after import blocks batch rollback. For a blocked production batch, keep the audit trail and reconcile affected bookings individually with the administrator and payment records. A successful rollback releases the deleted bookings' references.

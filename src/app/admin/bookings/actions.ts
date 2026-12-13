@@ -54,7 +54,7 @@ function mutationError(error: { code: string; message: string }) {
   if (error.code === "RT002") return "The selected shuttle route is fixed on this booking.";
   if (error.code === "AV005") return "This booking or shuttle was changed. Reload it and try again.";
   if (error.code === "BR001") return "Enter a valid booking number, such as AVP-000212.";
-  if (error.code === "BR002") return "That booking number has already been used. Choose another number.";
+  if (error.code === "BR002") return "That booking number belongs to another booking. Choose another number.";
   if (error.code === "BR003") return "Type the current booking number to confirm deletion.";
   console.error("Admin booking mutation failed", { code: error.code });
   return "The booking could not be saved. Try again.";

@@ -21,7 +21,7 @@ async function freePort() {
   return port;
 }
 
-test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, shared trips, and administrator removal", { timeout: 60000 }, async () => {
+test("independent PostgreSQL sessions serialize booking references, capacity, refunds, dispatch, and administrator removal", { timeout: 60000 }, async () => {
   const databaseDir = await mkdtemp(join(tmpdir(), "amanvilla-pg-"));
   const server = new EmbeddedPostgres({
     databaseDir,
@@ -82,6 +82,21 @@ test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, sha
       }
       assert.fail("The independent session did not wait on the expected PostgreSQL lock: " + event);
     }
+
+    const retired = await create("REFDEL1", "2035-01-01T04:00+08", "2035-01-01T05:00+08");
+    const replacement = await create("REFNEW2", "2035-01-01T04:00+08", "2035-01-01T05:00+08");
+    const { rows: [{ reference }] } = await first.query("select reference from public.bookings where id=$1", [retired.id]);
+    const claimReference = () => second.query("select public.admin_edit_booking_reference($1,$2,$3)",
+      [replacement.id, replacement.version, reference]);
+    await assert.rejects(claimReference(), { code: "BR002" });
+    await first.query("begin");
+    await first.query("select public.admin_delete_booking($1,$2,$3)", [retired.id, retired.version, reference]);
+    const reclaim = claimReference().then(() => null, error => error);
+    await expectLockWait("transactionid");
+    await first.query("commit");
+    assert.equal(await reclaim, null);
+    assert.deepEqual((await owner.query("select id from public.bookings where reference=$1", [reference])).rows,
+      [{ id: replacement.id }]);
 
     const promotion = (session, name, start, end) => session.query(
       "select public.admin_save_scheduled_parking_rate(null,$1,'uncovered','7',$2,$3,true,false)",
