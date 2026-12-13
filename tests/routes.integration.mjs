@@ -398,11 +398,14 @@ test("production routes enforce authorization and private caching", { timeout: 3
       for await (const chunk of request) chunks.push(chunk);
       adminBookingRequests.push(JSON.parse(Buffer.concat(chunks).toString()));
       response.end(JSON.stringify(managedBooking));
-    } else if (["/rest/v1/rpc/admin_preview_vehicle_confirmation", "/rest/v1/rpc/admin_confirm_with_vehicle_quote"].includes(request.url) && role === "admin") {
+    } else if (["/rest/v1/rpc/admin_review_vehicle_confirmation", "/rest/v1/rpc/admin_confirm_with_vehicle_quote"].includes(request.url) && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
-      vehicleConfirmationRequests.push(JSON.parse(Buffer.concat(chunks).toString()));
-      response.end("null");
+      const input = JSON.parse(Buffer.concat(chunks).toString());
+      vehicleConfirmationRequests.push(input);
+      response.end(JSON.stringify(request.url.endsWith("/admin_review_vehicle_confirmation")
+        ? { quote: null, singleVehicleWarnings: input.p_vehicle_counts.return === 1 ? ["return"] : [] }
+        : null));
     } else if (["/rest/v1/rpc/admin_edit_booking_reference", "/rest/v1/rpc/admin_delete_booking"].includes(request.url) && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -1049,10 +1052,13 @@ test("production routes enforce authorization and private caching", { timeout: 3
   confirmationForm.set("confirmed", "on");
   confirmationForm.set("vehicles.return", "1.5");
   assert.match(await (await sendConfirmation(previewConfirmation, [confirmationForm])).text(), /whole number/);
+  confirmationForm.set("vehicles.return", "1");
+  assert.match(await (await sendConfirmation(previewConfirmation, [confirmationForm])).text(), /"singleVehicleWarnings":\["return"\]/);
+  assert.ok((await sendConfirmation(confirmBooking, ["", confirmationForm])).headers.get("x-action-redirect").includes(managedBooking));
   confirmationForm.set("vehicles.return", "2");
   assert.match(await (await sendConfirmation(previewConfirmation, [confirmationForm])).text(), /"quote":null/);
   assert.ok((await sendConfirmation(confirmBooking, ["", confirmationForm])).headers.get("x-action-redirect").includes(managedBooking));
-  assert.deepEqual(vehicleConfirmationRequests.map(call => call.p_vehicle_counts), [{ return: 2 }, { return: 2 }]);
+  assert.deepEqual(vehicleConfirmationRequests.map(call => call.p_vehicle_counts), [{ return: 1 }, { return: 1 }, { return: 2 }, { return: 2 }]);
   const [recordAction] = Object.entries(references.node).find(([, record]) => record.exportedName === "updateBookingRecord");
   async function postBookingRecord(role, operation, reference) {
     const data = new FormData();

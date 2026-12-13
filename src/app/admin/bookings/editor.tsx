@@ -258,7 +258,7 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
           <h2 id="booking-operation-title" className="font-semibold">{operationLabels[operation]}?</h2>
           <input type="hidden" name="operation" value={operation} />
           <input type="hidden" name="confirmed" value="on" />
-          {operation === "confirm" && <p className="text-sm text-slate-600">Confirmation reserves parking spaces and any required shuttle vehicle capacity. Driver staffing is managed in Dispatch.</p>}
+          {operation === "confirm" && <p className="text-sm text-slate-600">Confirmation reserves parking spaces. Assign drivers and vehicles in Dispatch.</p>}
           {operation === "confirm" && shuttleJobs.length > 0 && <div className="space-y-3">
             {shuttleJobs.map(job => <Field key={job.id} label={job.job_type === "departure" ? "Vehicles needed for departure" : "Vehicles needed for return"}>
               <input className={input} name={"vehicles." + job.job_type} type="number" min={1} max={100} step={1} required
@@ -273,6 +273,11 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
           {operation === "cancel" && <p className="text-sm text-slate-600">Cancellation releases reserved parking and shuttle resources. The booking history is kept.</p>}
           {operation === "confirm" && checking && <p role="status">Checking pricing and shuttle vehicle capacity…</p>}
           {operation === "confirm" && confirmation?.error && <p role="alert" className="text-sm text-red-700">{confirmation.error}</p>}
+          {operation === "confirm" && confirmation?.singleVehicleWarnings?.map(direction => (
+            <p key={direction} role="status" className="text-sm text-amber-800">
+              One vehicle can’t carry all the passengers and luggage for the {direction} shuttle. Confirm the arrangement with the customer before continuing.
+            </p>
+          ))}
           {operation === "confirm" && confirmation?.quote && <div className="space-y-3">
             <p className="text-sm font-semibold">The quote has changed. Share the revised pricing with the customer before confirming.</p>
             <div className="grid gap-3 lg:grid-cols-2">

@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { checkAccess } from "@/lib/auth/authorize";
 import { bookingInput, confirmationVehicleCounts, formText, isUuid, transitionInput } from "@/lib/admin-bookings/input";
 import { normalizeBookingPhone } from "@/lib/booking/phone.mjs";
-import { basePath } from "@/lib/admin-bookings/model";
+import { basePath, type Direction } from "@/lib/admin-bookings/model";
 import type { BookingQuote } from "@/lib/booking/pricing";
 
 export async function reviewLegacyBooking(id: string, kind: string, _previous: string, form: FormData) {
@@ -109,17 +109,18 @@ export async function saveBooking(id: string, version: string, _previous: string
   redirect(basePath + "/" + data);
 }
 
-export async function reviewVehicleConfirmation(id: string, version: string, form: FormData) {
+export async function reviewVehicleConfirmation(id: string, version: string, form: FormData): Promise<{
+  error?: string; quote?: BookingQuote | null; singleVehicleWarnings?: Direction[];
+}> {
   const { client, status } = await checkAccess("admin");
   if (status !== 200) return { error: "Active admin access is required." };
   if (!isUuid(id) || !version) return { error: "Invalid booking." };
   const counts = confirmationVehicleCounts(form);
   if (!counts) return { error: "Enter a whole number from 1 to 100 for each shuttle." };
-  const { data, error } = await client.rpc("admin_preview_vehicle_confirmation", {
+  const { data, error } = await client.rpc("admin_review_vehicle_confirmation", {
     p_id: id, p_version: version, p_vehicle_counts: counts,
   });
-  if (error?.code === "PR006") return { error: "The entered vehicle counts cannot cover these trips at the requested times. Review the counts, pickup times, and fleet availability." };
-  return error ? { error: mutationError(error) } : { quote: data as BookingQuote | null };
+  return error ? { error: mutationError(error) } : data as { quote: BookingQuote | null; singleVehicleWarnings: Direction[] };
 }
 
 export async function changeBooking(id: string, version: string, _previous: string, form: FormData) {

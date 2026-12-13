@@ -174,9 +174,9 @@ test("independent PostgreSQL sessions serialize booking references, capacity, re
     const competingVehicle = reserve(second, reservationB).then(() => null, error => error);
     await expectLockWait();
     await first.query("commit");
-    assert.equal((await competingVehicle)?.code, "PR006");
+    assert.equal(await competingVehicle, null);
     assert.deepEqual((await first.query("select status from public.bookings where id=$1", [reservationB.booking_id])).rows,
-      [{ status: "pending_confirmation" }]);
+      [{ status: "confirmed" }]);
 
     const tripA = await shuttle("DSPA1");
     const tripB = await shuttle("DSPB2");
