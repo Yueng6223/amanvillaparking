@@ -137,6 +137,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const operationsRequests = [];
   const plannerAssignmentRequests = [];
   const parkingRequests = [];
+  const bookingListRequests = [];
   const quote = { type: "covered", days: 2, spaces: 1, currency: "MYR", daily: "10.05", parking: "20.10",
     discountId: null, minDays: null, maxDays: null, percentage: "0", discount: "0.00",
     departure: null, returning: null, total: "20.10" };
@@ -375,7 +376,9 @@ test("production routes enforce authorization and private caching", { timeout: 3
     } else if (request.url === "/rest/v1/rpc/admin_list_bookings" && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
-      const { p_page: page } = JSON.parse(Buffer.concat(chunks).toString());
+      const filters = JSON.parse(Buffer.concat(chunks).toString());
+      bookingListRequests.push(filters);
+      const page = filters.p_page;
       const rows = page === 1 ? Array.from({ length: 25 }, (_, index) => index === 0 ? managedRecord : {
         ...managedRecord, id: "fixture-" + index, reference: "AV-TEST-" + index,
       }) : [{
@@ -756,6 +759,9 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.equal(legacyResponse.status, 200);
   assert.equal((await legacyResponse.json()).rows[0].legacyId, "AVP-9541");
 
+  const defaultBookings = await (await get("/admin/bookings", "admin")).text();
+  assert.equal(bookingListRequests.at(-1).p_sort, "reference_desc");
+  assert.match(defaultBookings, /aria-sort="descending"[^>]*><a[^>]*aria-label="Sort by Booking ascending"/);
   const bookings = await get("/admin/bookings?sort=checkin", "admin");
   assert.equal(bookings.status, 200);
   assert.match(bookings.headers.get("cache-control"), /private.*no-store/);
@@ -775,6 +781,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(exported.headers.get("content-type"), /text\/csv/);
   assert.match(exported.headers.get("content-disposition"), /attachment; filename="amanvilla-bookings-\d{4}-\d{2}-\d{2}\.csv"/);
   const csv = await exported.text();
+  assert.deepEqual(bookingListRequests.slice(-2).map(filters => filters.p_sort), ["submitted", "submitted"]);
   assert.equal(csv.trimEnd().split("\r\n").length, 27);
   assert.match(csv, /"Booking reference","Customer name","Phone"/);
   assert.ok(csv.includes('"AV-TEST-25","\'=1+1, ""CSV fixture"""'));

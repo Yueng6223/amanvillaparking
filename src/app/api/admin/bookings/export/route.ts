@@ -18,7 +18,7 @@ export async function GET() {
     if (status !== 200) {
       return Response.json({ error: status === 401 ? "Sign-in required." : "Admin access required." }, { status, headers });
     }
-    const filters = listFilters({});
+    const filters = listFilters({ sort: "submitted" });
     const bookings = new Map<string, BookingRow>();
     let total = 0;
     let pages = 1;
