@@ -558,7 +558,12 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const bookingHtmlPublic = await publicBook.text();
   function assertParkingReservation(html) {
     assert.match(html, /Parking availability/);
-    assert.match(html, /Select your check-in date/);
+    assert.match(html, /Select your parking entry date/);
+    for (const label of ["Parking Entry", "Parking Exit"]) {
+      assert.ok(html.includes(`>${label}</legend>`));
+      assert.ok(html.includes(`aria-label="${label} Date,`));
+      assert.ok(html.includes(`aria-label="${label} Time"`));
+    }
     assert.match(html, /Parking dates and times/);
     assert.match(html, /Billable parking days/);
     for (const name of ["startDate", "startTime", "endDate", "endTime"]) {
@@ -566,6 +571,17 @@ test("production routes enforce authorization and private caching", { timeout: 3
     }
   }
   assertParkingReservation(bookingHtmlPublic);
+  const marker = '<span aria-hidden="true" class="font-bold text-red-600"> *</span>';
+  assert.ok(bookingHtmlPublic.includes("Fields marked" + marker + " are required."));
+  for (const label of ["Full name", "Primary phone number", "Parking type", "Parking spaces", "Plate number", "Vehicle model"]) {
+    assert.ok(bookingHtmlPublic.includes(label + marker), label);
+  }
+  for (const label of ["Date", "Time", "Shuttle required?"]) {
+    assert.equal(bookingHtmlPublic.split(">" + label + marker).length - 1, 2, label);
+  }
+  for (const label of ["Email (optional)", "Secondary phone number (optional)"]) {
+    assert.ok(bookingHtmlPublic.includes(label) && !bookingHtmlPublic.includes(label + marker));
+  }
   assert.match(bookingHtmlPublic, /<dialog[^>]*aria-labelledby="booking-review-heading"/);
   assert.match(bookingHtmlPublic, /<input[^>]*name="secondaryPhone"/);
   assert.doesNotMatch(bookingHtmlPublic, /Availability is subject to staff confirmation/);
@@ -582,15 +598,30 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.equal((await get(shuttleQuery + "-2")).status, 400);
   assert.equal(aggregate.headers.get("cache-control"), "no-store");
   assert.deepEqual(await aggregate.json(), [{ day: "2033-01-01", remaining: 97, percent: 3, closed: false }]);
-  assert.match(bookingHtmlPublic, /<select[^>]*name="startTime"/);
-  assert.match(bookingHtmlPublic, /<option value="10:30">10:30<\/option>/);
-  assert.doesNotMatch(bookingHtmlPublic, /<option value="10:15">/);
+  assert.equal(bookingHtmlPublic.match(/<span aria-hidden="true">\+60<\/span>/g)?.length, 2);
+  for (const field of ["phoneCountry", "secondaryPhoneCountry"]) {
+    const select = bookingHtmlPublic.match(new RegExp('<select[^>]*name="' + field + '"[^>]*>(.*?)</select>'))?.[1];
+    assert.match(select, /value="MY" selected="">MY \(\+60\)/);
+    assert.match(select, /value="SG">SG \(\+65\)/);
+  }
+  for (const field of ["startTime", "endTime"]) {
+    const select = bookingHtmlPublic.match(new RegExp('<select[^>]*name="' + field + '"[^>]*>(.*?)</select>'))?.[1];
+    assert.ok(select);
+    assert.equal((select.match(/<option value="\d{2}:\d{2}"/g) ?? []).length, 48);
+    for (const [value, clock] of [
+      ["00:00", "12:00a.m."], ["09:00", "9:00a.m."], ["10:30", "10:30a.m."],
+      ["12:00", "12:00p.m."], ["12:30", "12:30p.m."], ["17:00", "5:00p.m."], ["23:30", "11:30p.m."],
+    ]) {
+      assert.ok(select.includes(`<option value="${value}">${value} (${clock})</option>`), field + " " + value);
+    }
+    assert.doesNotMatch(select, /<option value="10:15">/);
+  }
   const manifest = JSON.parse(await readFile(".next/server/app/book/page/server-reference-manifest.json", "utf8"));
   const form = new FormData();
   const startDate = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
   const endDate = new Date(Date.now() + 172800000).toISOString().slice(0, 10);
   for (const [key, value] of Object.entries({
-    name: "Test Guest", phone: "+60123456789", secondaryPhone: "+44 20 7946 0958", parkingType: "covered", spaces: "1",
+    name: "Test Guest", phone: "0123456789", phoneCountry: "MY", secondaryPhone: "020 7946 0958", secondaryPhoneCountry: "GB", parkingType: "covered", spaces: "1",
     startDate, startTime: "09:00", endDate, endTime: "09:30", plate: "ABC123", model: "Myvi", departure: "no", return: "no",
     submissionKey: "00000000-0000-4000-8000-000000000099", language: "ms", paymentStatus: "paid",
   })) form.set(key, value);

@@ -65,7 +65,7 @@ async function readEdit(id: string, version: string, form: FormData) {
   if (status !== 200) return { error: "Active admin access is required." } as const;
   if (!isUuid(id) || !version) return { error: "Invalid booking." } as const;
   let legacyPhone: string | undefined;
-  if (!normalizeBookingPhone(formText(form, "phone"))) {
+  if (!normalizeBookingPhone(formText(form, "phone"), form.get("phoneCountry"))) {
     const { data, error } = await client.rpc("admin_booking_detail", { p_id: id });
     if (error) return { error: mutationError(error) } as const;
     legacyPhone = data?.booking?.customer_phone;
