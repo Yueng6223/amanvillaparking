@@ -4,6 +4,10 @@ export function cn(...classes: Array<string | false | null | undefined>) {
   return classes.filter(Boolean).join(" ");
 }
 
+export function RequiredMark() {
+  return <span aria-hidden="true" className="font-bold text-red-600"> *</span>;
+}
+
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
   return <section className={cn("rounded-xl border border-slate-200 bg-white", className)}>{children}</section>;
 }
