@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { checkAccess } from "@/lib/auth/authorize";
-import { bookingInput, confirmationVehicleCounts, formText, isUuid, transitionInput } from "@/lib/admin-bookings/input";
+import { bookingInput, confirmationVehicleCounts, formText, isUuid, time, transitionInput } from "@/lib/admin-bookings/input";
 import { normalizeBookingPhone } from "@/lib/booking/phone.mjs";
 import { basePath } from "@/lib/admin-bookings/model";
 import type { BookingQuote } from "@/lib/booking/pricing";
@@ -47,6 +47,12 @@ function mutationError(error: { code: string; message: string }) {
   if (error.code === "VC001") return "Enter the number of vehicles needed for each active shuttle. Reload if the trips have changed.";
   if (error.code === "RT004") return "Enter a requested pickup time for each shuttle.";
   if (error.code === "PH001") return "Check the booking phone numbers and try again.";
+  if (error.code === "BT001") return "Enter a valid date and time in Malaysia, up to now.";
+  if (error.code === "BT002") return "Check-out must be after actual check-in.";
+  if (error.code === "BU001") return "Undo is no longer available. Reload to check the latest booking.";
+  if (error.code === "23505") return "A booking number or linked record is already in use. Nothing was restored.";
+  if (error.code === "23P01" || error.code === "P0001" && /assignment|shuttle/i.test(error.message))
+    return "A driver or vehicle is unavailable. Check Dispatch before retrying.";
   if (error.code === "AV002") return "Review the shuttle staffing warning before confirming.";
   if (error.code === "AV003") return "This booking could not be found.";
   if (error.code === "AV004") return "These changes are invalid for the current booking.";
@@ -136,18 +142,38 @@ export async function changeBooking(id: string, version: string, _previous: stri
     try { approved = JSON.parse(formText(form, "approvedQuote")); }
     catch { return "Review the updated quote before confirming."; }
   }
-  const { error } = input.operation === "confirm" ? await client.rpc("admin_confirm_with_vehicle_quote", {
-    p_id: id, p_version: version, p_approved: approved, p_vehicle_counts: vehicleCounts,
-  }) : await client.rpc("admin_booking_transition", {
-    p_id: id, p_version: version, p_operation: input.operation, p_reason: input.reason, p_reviewed_staffing: input.reviewed,
+  const entered = formText(form, "actualTime");
+  const actual = entered ? time(entered) : null;
+  if (!actual && (entered || formText(form, "timing") === "earlier")) return mutationError({ code: "BT001", message: "" });
+  const { error } = await client.rpc("admin_perform_booking_action", {
+    p_id: id, p_version: version, p_operation: input.operation, p_actual: actual,
+    p_approved: approved, p_vehicle_counts: vehicleCounts, p_reason: input.reason,
   });
   if (error) return mutationError(error);
-  revalidatePath(basePath);
-  revalidatePath(basePath + "/" + id);
-  revalidatePath("/driver");
-  revalidatePath("/admin/parking");
-  revalidatePath("/admin");
+  refreshBooking(id);
   redirect(basePath + "/" + id);
+}
+
+function refreshBooking(id: string) {
+  for (const path of [basePath, basePath + "/" + id, basePath + "/" + id + "/print", "/admin", "/admin/dispatch",
+    "/admin/parking", "/admin/payments", "/driver"]) revalidatePath(path);
+}
+
+export async function checkOutstandingBalance(id: string): Promise<string | null> {
+  const { client, status } = await checkAccess("admin");
+  if (status !== 200 || !isUuid(id)) return null;
+  const { data, error } = await client.rpc("admin_booking_payments", { p_booking: id });
+  return !error && typeof data?.balance === "string" ? data.balance : null;
+}
+
+export async function undoBooking(token: string, _previous: string, form: FormData) {
+  const { client, status } = await checkAccess("admin");
+  if (status !== 200) return "Active admin access is required.";
+  if (!isUuid(token) || formText(form, "confirmed") !== "on") return "Confirm the undo first.";
+  const { data, error } = await client.rpc("admin_undo_booking_action", { p_token: token });
+  if (error) return mutationError(error);
+  refreshBooking(data);
+  redirect(basePath + "/" + data);
 }
 
 export async function updateBookingRecord(
@@ -165,11 +191,10 @@ export async function updateBookingRecord(
 
   const args = { p_id: id, p_version: version };
   const { error } = deleting
-    ? await client.rpc("admin_delete_booking", { ...args, p_confirmation: reference })
+    ? await client.rpc("admin_perform_booking_action", { ...args, p_operation: "delete", p_confirmation: reference })
     : await client.rpc("admin_edit_booking_reference", { ...args, p_reference: reference });
   if (error) return mutationError(error);
 
-  for (const path of [basePath, basePath + "/" + id, basePath + "/" + id + "/print", "/admin", "/admin/dispatch",
-    "/admin/parking", "/admin/payments", "/driver"]) revalidatePath(path);
+  refreshBooking(id);
   redirect(deleting ? basePath + "?deleted=1" : basePath + "/" + id);
 }

@@ -124,6 +124,16 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   await db.exec("reset role");
   await rows("update public.bookings set status='pending_confirmation' where id=$1", [second.id]);
   await role("authenticated");
+  // Undo must reacquire the original assignment with its precise capacity profile.
+  for (const op of ["cancel", "delete"]) {
+    await rows("select public.admin_perform_booking_action(id,updated_at,$2,null,'Test',null,null,reference) from public.bookings where id=$1",
+      [first.id, op]);
+    const [{ token }] = await rows("select public.admin_booking_undo_options($1)->0->>'token' as token",
+      [op === "delete" ? null : first.id]);
+    await rows("select public.admin_undo_booking_action($1)", [token]);
+    assert.equal((await rows("select status from public.bookings where id=$1", [first.id]))[0].status, "confirmed");
+    assert.equal((await rows("select capacity_profile_id from public.shuttle_assignments where job_id=$1 and released_at is null", [job.id]))[0].capacity_profile_id, extended);
+  }
   const [{ job: assigned }] = await rows("select public.admin_dispatch_job($1) as job", [job.id]);
   assert.equal(assigned.vehicle_plan[0].profile, "Extended seating");
   assert.equal(assigned.fully_staffed, false);
@@ -183,6 +193,14 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   const selectedQuote = await reviewConfirmation(separateBooking, selectedCounts);
   assert.equal(selectedQuote.total, "100.00");
   await assert.rejects(confirm(separateBooking, selectedQuote, { departure: 1, return: 1 }), { code: "PR002" });
+  await rows("select public.admin_perform_booking_action($1,$2,'confirm',null,null,$3,$4)",
+    [separateBooking.id, separateBooking.updated_at, JSON.stringify(selectedQuote), JSON.stringify(selectedCounts)]);
+  await rows("select public.admin_undo_booking_action((public.admin_booking_undo_options($1)->0->>'token')::uuid)", [separateBooking.id]);
+  const [{ detail: reverted }] = await rows("select public.admin_booking_detail($1) as detail", [separateBooking.id]);
+  assert.equal(reverted.booking.status, "pending_confirmation");
+  assert.equal(reverted.booking.total_amount_myr, pending.booking.total_amount_myr);
+  assert.deepEqual(reverted.jobs.map(j => j.confirmed_vehicle_count), pending.jobs.map(j => j.confirmed_vehicle_count));
+  separateBooking.updated_at = reverted.booking.updated_at;
   await confirm(separateBooking, selectedQuote, selectedCounts);
   const [{ job: dispatchPlan }] = await rows("select public.admin_dispatch_job($1) as job", [dispatched.id]);
   assert.equal(dispatchPlan.confirmed_vehicle_count, 2);
@@ -192,6 +210,19 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   const [{ job: partiallyStaffed }] = await rows("select public.admin_dispatch_job_core($1) as job", [dispatched.id]);
   assert.equal(partiallyStaffed.assignment_count, 1);
   assert.equal(partiallyStaffed.fully_staffed, false);
+
+  // Finished jobs can retain their original assignment after the driver ends a trip.
+  await db.exec("reset role");
+  await rows("update public.shuttle_jobs set status='completed' where id=$1", [dispatched.id]);
+  await role("authenticated");
+  for (const operation of ["cancel", "delete"]) {
+    await rows("select public.admin_perform_booking_action(id,updated_at,$2,null,'Test',null,null,reference) from public.bookings where id=$1",
+      [separateBooking.id, operation]);
+    await rows("select public.admin_undo_booking_action((public.admin_booking_undo_options($1)->0->>'token')::uuid)",
+      [operation === "delete" ? null : separateBooking.id]);
+    const restored = await rows("select j.status, a.driver_id from public.shuttle_jobs j join public.shuttle_assignments a on j.id=a.job_id where j.id=$1 and a.released_at is null", [dispatched.id]);
+    assert.deepEqual(restored, [{ status: "completed", driver_id: driver }]);
+  }
 
   const groupLater = { ...group, pickup: at("09") };
   const amendable = await submit("09", 7, groupLater);

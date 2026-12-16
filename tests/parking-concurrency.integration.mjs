@@ -117,6 +117,19 @@ test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, sha
     assert.equal((await reduction)?.code, "PK002");
     assert.equal((await first.query("select count(*)::int as count from public.bookings where status = 'confirmed'")).rows[0].count, 2);
 
+    const original = await create("UND100", "2035-04-12T08:00+08", "2035-04-13T08:00+08");
+    const replacement = await create("UND200", "2035-04-12T08:00+08", "2035-04-13T08:00+08");
+    await confirm(first, original);
+    await first.query("select public.admin_perform_booking_action(id,updated_at,'cancel',null,'Test') from public.bookings where id=$1", [original.id]);
+    const { rows: [{ token }] } = await first.query("select public.admin_booking_undo_options($1)->0->>'token' token", [original.id]);
+    await first.query("begin");
+    await confirm(first, replacement);
+    const racingUndo = second.query("select public.admin_undo_booking_action($1)", [token]).then(() => null, error => error);
+    await expectLockWait();
+    await first.query("commit");
+    assert.equal((await racingUndo)?.code, "AV001");
+    assert.equal((await first.query("select status from public.bookings where id=$1", [original.id])).rows[0].status, "cancelled");
+
     const entries = ["00000000-0000-4000-8000-000000000101", "00000000-0000-4000-8000-000000000102", "00000000-0000-4000-8000-000000000103"];
     const record = (id, kind, amount) => first.query(
       "select public.admin_record_payment($1, $2, $3, $4, 'cash', '2026-01-01', null, null)", [id, opening.id, kind, amount],

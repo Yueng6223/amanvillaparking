@@ -27,6 +27,12 @@ export const sortLabels = {
 } as const;
 export const operationLabels = { confirm: "Confirm booking", cancel: "Cancel booking", reject: "Reject booking", check_in: "Mark checked in", check_out: "Mark checked out" } as const;
 
+export const undoLabels = {
+  confirm: "Undo confirmation", cancel: "Undo cancellation", reject: "Undo rejection",
+  delete: "Undo deletion", check_in: "Undo check-in", check_out: "Undo check-out",
+} as const;
+export type UndoOption = { token: string; operation: keyof typeof undoLabels; reference: string; performed_at: string };
+
 export type Status = keyof typeof statusLabels;
 export type Staffing = keyof typeof staffingLabels;
 export type PaymentStatus = keyof typeof paymentLabels;

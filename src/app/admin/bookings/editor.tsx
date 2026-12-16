@@ -5,12 +5,13 @@ import { DateTimeFields } from "@/components/date-time-fields";
 import { PriceBreakdown } from "@/components/booking-availability";
 import { BookingPhoneFields } from "@/components/booking-phone-fields";
 import { Card } from "@/components/ui";
-import { localInputDate, operationLabels, type BookingDetail, type BookingJob, type Direction, type Operation } from "@/lib/admin-bookings/model";
+import { displayDate, localInputDate, operationLabels, type BookingDetail, type BookingJob, type Direction, type Operation } from "@/lib/admin-bookings/model";
 import type { ShuttleRoute } from "@/lib/booking/routes";
 import type { BookingQuote } from "@/lib/booking/pricing";
 import { bookingPhones } from "@/lib/booking/phone.mjs";
 import { copy } from "@/lib/booking/copy";
-import { changeBooking, reviewBookingEdit, reviewVehicleConfirmation, saveBooking } from "./actions";
+import { formatMyr } from "@/lib/payments/money";
+import { changeBooking, checkOutstandingBalance, reviewBookingEdit, reviewVehicleConfirmation, saveBooking } from "./actions";
 
 const input = "mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
 const primary = "rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60";
@@ -227,6 +228,9 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
   const booking = detail.booking;
   const [error, action, pending] = useActionState(changeBooking.bind(null, booking.id, booking.updated_at), "");
   const [operation, setOperation] = useState<Operation>("confirm");
+  const [balance, setBalance] = useState<string | null>(null);
+  const [checkingBalance, refreshBalance] = useTransition();
+  const [backdate, setBackdate] = useState(false);
   const [checking, check] = useTransition();
   const [confirmation, setConfirmation] = useState<Awaited<ReturnType<typeof reviewVehicleConfirmation>>>();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -236,6 +240,7 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
   const canReview = booking.status === "draft" || booking.status === "pending_confirmation";
   const operations: Operation[] = canReview ? ["confirm", "reject", "cancel"]
     : booking.status === "confirmed" ? [booking.checked_in_at ? "check_out" : "check_in", "cancel"] : [];
+  const attendance = operation === "check_in" || operation === "check_out";
   const needsReason = operation === "reject" || operation === "cancel";
   function reviewConfirmation(data: FormData) {
     check(async () => setConfirmation(await reviewVehicleConfirmation(booking.id, booking.updated_at, data)));
@@ -246,6 +251,14 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
       <div className="flex flex-wrap gap-2">
         {operations.map(item => <button key={item} type="button" className={secondary} onClick={() => {
           setOperation(item);
+          setBackdate(false);
+          if (item === "check_in" || item === "check_out") {
+            setBalance(null);
+            refreshBalance(async () => {
+              try { setBalance(await checkOutstandingBalance(booking.id)); }
+              catch { setBalance(null); }
+            });
+          }
           setConfirmation(undefined);
           dialog.current?.showModal();
           if (item === "confirm" && !shuttleJobs.length) reviewConfirmation(new FormData());
@@ -284,11 +297,32 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
               <input type="checkbox" name="customerApproved" required className="mt-1" /> The customer approved this revised quote.
             </label>
           </div>}
+          {attendance && <>
+            {checkingBalance ? <p role="status" className="text-sm">Checking payment balance…</p>
+              : balance === null ? <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+                Balance unavailable. Check the payment records before continuing.</p>
+              : /[1-9]/.test(balance) && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                <strong>Outstanding payment of {formatMyr(balance)}</strong>
+                <span className="mt-1 block">You can continue. The balance will remain unpaid.</span>
+              </p>}
+            <fieldset className="space-y-2 text-sm">
+              <legend className="font-medium">Actual {operation === "check_in" ? "check-in" : "check-out"} time (MYT)</legend>
+              <label className="flex items-center gap-2"><input type="radio" name="timing" value="now"
+                checked={!backdate} onChange={() => setBackdate(false)} />Use current time</label>
+              <label className="flex items-center gap-2"><input type="radio" name="timing" value="earlier"
+                checked={backdate} onChange={() => setBackdate(true)} />Enter an earlier date and time</label>
+              {backdate && <Field label="Date and time in Malaysia">
+                <input className={input} type="datetime-local" name="actualTime" required />
+              </Field>}
+              {operation === "check_out" && booking.checked_in_at &&
+                <p className="text-slate-600">Actual check-in · {displayDate(booking.checked_in_at)}</p>}
+            </fieldset>
+          </>}
           {needsReason && <Field label="Reason"><textarea name="reason" required maxLength={500} className={input} /></Field>}
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           <div className="flex justify-end gap-2">
             <button type="button" className={secondary} disabled={pending || checking} onClick={() => dialog.current?.close()}>Go back</button>
-            <button className={primary} disabled={pending || (operation === "confirm" && (checking || !confirmation || !!confirmation.error))}>
+            <button className={primary} disabled={pending || (attendance && checkingBalance) || (operation === "confirm" && (checking || !confirmation || !!confirmation.error))}>
               {pending ? "Saving..." : operationLabels[operation]}
             </button>
           </div>

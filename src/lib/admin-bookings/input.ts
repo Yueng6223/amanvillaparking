@@ -54,7 +54,7 @@ export function confirmationVehicleCounts(form: FormData) {
   return counts;
 }
 
-function time(input: string) {
+export function time(input: string) {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(input) || !day(input.slice(0, 10))) return null;
   const normalized = input.length === 16 ? input + ":00" : input;
   const date = new Date(normalized + "+08:00");

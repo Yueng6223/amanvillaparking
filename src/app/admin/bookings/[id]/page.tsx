@@ -10,21 +10,22 @@ import { notFound } from "next/navigation";
 import { Badge, Card, PageHeader } from "@/components/ui";
 import { requirePageRole } from "@/lib/auth/authorize";
 import { isUuid } from "@/lib/admin-bookings/input";
-import { basePath, displayDate, displayStatus, parkingLabels, staffingLabels, statusLabels, type BookingDetail } from "@/lib/admin-bookings/model";
+import { basePath, displayDate, displayStatus, parkingLabels, staffingLabels, statusLabels, type BookingDetail, type UndoOption } from "@/lib/admin-bookings/model";
 import { activeShuttleRoutes, savedShuttleRoutes } from "@/lib/booking/route-catalog";
 import { transferLabel } from "@/lib/booking/transfers";
 import { BookingEditor, BookingOperations } from "../editor";
 import { LegacyBookingReview, type LegacyReview } from "../legacy-review";
-import { BookingRecordActions } from "../record-actions";
+import { BookingRecordActions, UndoBookingAction } from "../record-actions";
 
 export const metadata: Metadata = { title: "Booking Details | AmanVilla Parking" };
 
 
-const entityNames: Record<string, string> = { bookings: "Booking", booking_vehicles: "Parking vehicle", shuttle_jobs: "Shuttle job", shuttle_assignments: "Shuttle assignment", payments: "Payment" };
+const entityNames: Record<string, string> = { booking_undo: "Booking", bookings: "Booking", booking_vehicles: "Parking vehicle", shuttle_jobs: "Shuttle job", shuttle_assignments: "Shuttle assignment", payments: "Payment" };
 
 function activity(entry: BookingDetail["history"][number]) {
   const previous = entry.old_data;
   const next = entry.new_data;
+  if (entry.table_name === "booking_undo") return "Undid " + String(next?.operation).replace("_", "-");
   if (entry.table_name === "shuttle_issues") return "Driver reported " + (next?.kind === "delay" ? "a delay" : "a problem");
   if (entry.table_name === "shuttle_assignments" && entry.action === "update" && previous && next?.driver_progress !== previous.driver_progress) return "Driver progress updated";
   if (entry.table_name === "shuttle_jobs" && next?.capacity_override_reason) return "Capacity override recorded";
@@ -151,15 +152,17 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
   const back = <Link href={basePath} className="mb-4 inline-block text-sm font-medium text-teal-800 underline">Back to bookings</Link>;
   if (!isUuid(id)) notFound();
 
-  const [{ data, error }, payment, routes, quotes] = await Promise.all([
+  const [{ data, error }, payment, routes, quotes, undo] = await Promise.all([
     client.rpc("admin_booking_detail", { p_id: id }),
     client.rpc("admin_booking_payments", { p_booking: id }),
     activeShuttleRoutes().catch(() => []),
     client.from("booking_price_snapshots").select("revision,quote,quoted_at").eq("booking_id", id).order("revision", { ascending: false }).limit(1),
+    client.rpc("admin_booking_undo_options", { p_id: id }),
   ]);
   if (error) return <>{back}<p role="alert">This booking could not be loaded. Refresh to try again.</p></>;
   if (!data) notFound();
   const detail = data as BookingDetail;
+  const option = (undo.data as UndoOption[] | null)?.[0];
   const { booking } = detail;
   const legacy = booking.legacy_booking_id ? await client.rpc("admin_legacy_booking_review", { p_booking: id }) : null;
   const legacyReview = legacy?.data as (LegacyReview & { capacity_review: boolean; evaluated_at: string }) | null;
@@ -177,9 +180,11 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
             className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-teal-800">
             Print / Save as PDF
           </Link>
+          {option && <UndoBookingAction key={option.token} option={option} />}
           {booking.reference && <BookingRecordActions key={booking.updated_at} id={booking.id} version={booking.updated_at} reference={booking.reference} />}
         </div>} />
       <div className="space-y-4">
+        {undo.error && <p role="status">Undo options could not be loaded.</p>}
         <BookingOverview detail={detail} originalNotes={legacyReview?.source.raw.customer_notes} />
         {legacyReview && <LegacyBookingReview detail={detail} review={legacyReview} now={Date.parse(legacyReview.evaluated_at)} capacityReview={legacyReview.capacity_review} />}
         {legacy?.error && <p role="alert">Legacy review information could not be loaded.</p>}

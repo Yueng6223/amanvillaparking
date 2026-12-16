@@ -110,6 +110,9 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const adminBookingRequests = [];
   const vehicleConfirmationRequests = [];
   const bookingRecordRequests = [];
+  const attendanceRequests = [];
+  const undoRequests = [];
+  const undoToken = "00000000-0000-4000-8000-000000001123";
   const adminInvitations = [];
   const recoveryInvitations = [];
   const invitationVerifications = [];
@@ -382,6 +385,25 @@ test("production routes enforce authorization and private caching", { timeout: 3
         ...managedRecord, id: "fixture-25", reference: "AV-TEST-25", customer_name: '=1+1, "CSV fixture"',
       }];
       response.end(JSON.stringify({ total: 26, rows }));
+    } else if (request.url === "/rest/v1/rpc/admin_booking_undo_options" && role === "admin") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const { p_id } = JSON.parse(Buffer.concat(chunks).toString());
+      response.end(JSON.stringify([{ token: undoToken, operation: p_id ? "confirm" : "delete", reference: managedRecord.reference,
+        performed_at: managedRecord.updated_at }]));
+    } else if (request.url === "/rest/v1/rpc/admin_undo_booking_action" && role === "admin") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      undoRequests.push(JSON.parse(Buffer.concat(chunks).toString()));
+      response.end(JSON.stringify(managedBooking));
+    } else if (request.url === "/rest/v1/rpc/admin_perform_booking_action" && role === "admin") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const data = JSON.parse(Buffer.concat(chunks).toString());
+      if (data.p_operation === "confirm") vehicleConfirmationRequests.push(data);
+      else if (data.p_operation === "delete") bookingRecordRequests.push({ rpc: request.url.split("/").at(-1), ...data });
+      else attendanceRequests.push(data);
+      response.end("null");
     } else if (request.url === "/rest/v1/rpc/admin_booking_detail" && role === "admin") {
       response.end(JSON.stringify({ booking: { ...managedRecord, legacy_booking_id: null, notes: "Arrange a hotel drop-off.\nFive passengers." },
         staffing: "none", vehicles: [{ id: managedBooking, registration_number: "PDF123", model: "Myvi", parking_space_code: "BAY99" }], jobs: [{
@@ -792,6 +814,8 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(bookings.headers.get("cache-control"), /private.*no-store/);
   const listHtml = await bookings.text();
   assert.match(listHtml, /Admin-only booking fixture/);
+  assert.match(listHtml, /rounded-full[^"]*bg-red-50 text-red-700">Pending<[/]span>/);
+  assert.match(listHtml, /Undo deletion/);
   assert.match(listHtml, /page=2/);
   assert.match(listHtml, /aria-sort="ascending"[^>]*><a[^>]*aria-label="Sort by Check-in descending"/);
   const sortedList = await (await get("/admin/bookings?q=Guest&sort=checkout_desc&page=2", "admin")).text();
@@ -821,6 +845,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.doesNotMatch(bookingEditor, /transferPreference|Collect your car first|Travel together/i);
   assert.match(bookingHtml, /Edit booking number/);
   assert.match(bookingHtml, /Delete booking/);
+  assert.match(bookingHtml, /Undo confirmation/);
   assert.match(bookingHtml, /Activity history/);
   assert.match(bookingHtml, /Partially Paid/);
   assert.match(bookingHtml, /Payment verifier fixture/);
@@ -1095,8 +1120,30 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const common = { p_id: managedBooking, p_version: managedRecord.updated_at };
   assert.deepEqual(bookingRecordRequests, [
     { rpc: "admin_edit_booking_reference", ...common, p_reference: "AVP-5678" },
-    { rpc: "admin_delete_booking", ...common, p_confirmation: managedRecord.reference },
+    { rpc: "admin_perform_booking_action", p_operation: "delete", ...common, p_confirmation: managedRecord.reference },
   ]);
+  const attendance = new FormData();
+  attendance.set("confirmed", "on");
+  attendance.set("operation", "check_in");
+  attendance.set("timing", "earlier");
+  attendance.set("actualTime", "2025-02-29T10:05");
+  assert.match(await (await sendConfirmation(confirmBooking, ["", attendance])).text(), /valid date and time/);
+  attendance.set("actualTime", "2025-05-01T01:05");
+  await sendConfirmation(confirmBooking, ["", attendance]);
+  assert.equal(attendanceRequests.length, 1);
+  assert.equal(attendanceRequests[0].p_actual, "2025-04-30T17:05:00.000Z");
+  const [undoAction] = Object.entries(references.node).find(([, record]) => record.exportedName === "undoBooking");
+  const [balanceAction] = Object.entries(references.node).find(([, record]) => record.exportedName === "checkOutstandingBalance");
+  const sendAction = async (role, action, args) => fetch(origin + "/admin/bookings/" + managedBooking, {
+    method: "POST", redirect: "manual", body: await encodeReply(args),
+    headers: { Origin: origin, "Next-Action": action, Accept: "text/x-component", cookie: sessionCookie(role) },
+  });
+  assert.match(await (await sendAction("admin", balanceAction, [managedBooking])).text(), /64[.]70/);
+  assert.doesNotMatch(await (await sendAction("driver", balanceAction, [managedBooking])).text(), /64[.]70/);
+  assert.match(await (await sendAction("driver", undoAction, [undoToken, "", attendance])).text(), /Active admin access/);
+  const undone = await sendAction("admin", undoAction, [undoToken, "", attendance]);
+  assert.ok(undone.headers.get("x-action-redirect").includes(managedBooking));
+  assert.deepEqual(undoRequests, [{ p_token: undoToken }]);
   const [driverAction] = Object.entries(references.node).find(([, record]) => record.exportedName === "saveTripUpdate");
   const progressForm = new FormData();
   progressForm.set("operation", "progress");
