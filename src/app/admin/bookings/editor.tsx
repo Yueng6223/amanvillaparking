@@ -27,7 +27,30 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return <Card className="space-y-4 p-4 sm:p-5"><h2 className="font-semibold">{title}</h2>{children}</Card>;
 }
 
-function ShuttleEdit({ job, direction, detail, routes }: {
+function ShortfallReview({ quote, checked, onChange }: {
+  quote: BookingQuote; checked: boolean; onChange: (accepted: boolean) => void;
+}) {
+  if (!quote.capacityReview) return null;
+  return <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+    <p className="font-semibold">Understaffed · Dispatch review required</p>
+    {(["departure", "return"] as const).map(direction => {
+      const needed = quote.capacityReview?.[direction];
+      const leg = direction === "departure" ? quote.departureShuttle : quote.returnShuttle;
+      return needed && leg ? <p key={direction}>
+        {direction === "departure" ? "Departure" : "Return"} · {leg.quotedVehicles} billed · {needed} needed for {leg.passengers} passengers and luggage
+      </p> : null;
+    })}
+    <p>Dispatch must arrange enough seats and luggage space before pickup. No vehicle has been reassigned.</p>
+    <label className="flex items-start gap-2 font-medium">
+      <input type="checkbox" name="reviewShortfall" className="mt-1" required checked={checked}
+        onChange={event => onChange(event.target.checked)} />
+      I approve the lower vehicle charge and will review capacity in Dispatch.
+    </label>
+  </div>;
+}
+
+function ShuttleEdit({ job, direction, detail, routes, quotedVehicles }: {
+  quotedVehicles?: number;
   job?: BookingJob; direction: Direction; detail: EditDetail; routes: ShuttleRoute[];
 }) {
   const [enabled, setEnabled] = useState(!!job && job.status !== "cancelled");
@@ -43,6 +66,8 @@ function ShuttleEdit({ job, direction, detail, routes }: {
   const prefix = direction + ".";
   const closed = job?.status === "in_transit" || job?.status === "completed";
   const needsDefaultTransfer = !job?.transfer_preference && (!job || job.status === "cancelled" || (!job.route_id && !!selected));
+  const editCount = detail.booking.status === "confirmed" && !detail.booking.legacy_booking_id && !job?.dispatch_past;
+  const confirmed = job?.status === "cancelled" ? undefined : job?.confirmed_vehicle_count ?? quotedVehicles;
   const counts = [
     ["passengers", copy.en.passengers, job?.requested_passengers ?? detail.booking.passenger_count ?? 1, 1],
     ["suitcases", copy.en.suitcases, job?.requested_large_suitcases ?? detail.booking.large_suitcase_count ?? 0, 0],
@@ -77,6 +102,15 @@ function ShuttleEdit({ job, direction, detail, routes }: {
             </Field>
             <DateTimeFields label="Requested pickup" name={prefix + "requested"} className={input} required={!job || !!job.route_id}
               defaultValue={localInputDate(job?.requested_pickup_at)} />
+            {editCount && <div>
+              <Field label={direction === "departure" ? "Vehicles needed for departure" : "Vehicles needed for return"}>
+                <input className={input} type="number" name={prefix + "vehicleCount"} min={1} max={100}
+                  step={1} required defaultValue={confirmed ?? 1} aria-describedby={prefix + "vehicleHelp"} />
+              </Field>
+              <p id={prefix + "vehicleHelp"} className="mt-1.5 text-xs text-slate-600">
+                This sets the fare and vehicle count in Dispatch. Check that passengers and luggage fit.
+              </p>
+            </div>}
             {needsDefaultTransfer && <input type="hidden" name={prefix + "transferPreference"} value="together" />}
             <div className="grid gap-4 sm:col-span-2 sm:grid-cols-3">
               {counts.map(([name, label, count, minimum]) => <Field key={name} label={label}>
@@ -98,6 +132,7 @@ export function BookingEditor({ detail, routes, quote }: { detail: EditDetail; r
   const [formError, setFormError] = useState("");
   const [reviewing, review] = useTransition();
   const [revisedQuote, setRevisedQuote] = useState<BookingQuote | null>(null);
+  const [accepted, setAccepted] = useState(false);
   const [approved, setApproved] = useState(false);
   const [revision, setRevision] = useState(0);
   const [preview, setPreview] = useState<{ key: string; result: Awaited<ReturnType<typeof reviewBookingEdit>> }>();
@@ -141,6 +176,7 @@ export function BookingEditor({ detail, routes, quote }: { detail: EditDetail; r
       staged.current = data;
       setRevisedQuote(result.quote ?? null);
       setApproved(false);
+      setAccepted(false);
       if (result.quote) data.set("reviewedQuote", JSON.stringify(result.quote));
       dialog.current?.showModal();
     });
@@ -150,7 +186,7 @@ export function BookingEditor({ detail, routes, quote }: { detail: EditDetail; r
     <>
       <form ref={formRef} method="post" onSubmit={save} onChange={event => {
         setFormError("");
-        if (event.target instanceof Element && /^(type$|start|end|(?:departure|return)\.(?:enabled|origin|destination|requestedDate|requestedTime|passengers|suitcases|smallSuitcases)$)/.test(event.target.getAttribute("name") ?? "")) {
+        if (event.target instanceof Element && /^(type$|start|end|(?:departure|return)\.(?:enabled|origin|destination|requestedDate|requestedTime|vehicleCount|passengers|suitcases|smallSuitcases)$)/.test(event.target.getAttribute("name") ?? "")) {
           setRevision(value => value + 1);
         }
       }}>
@@ -186,7 +222,8 @@ export function BookingEditor({ detail, routes, quote }: { detail: EditDetail; r
           {(["departure", "return"] as const).map(direction => {
             const job = detail.jobs.find(job => job.job_type === direction);
             if (job?.legacy_review_state === "unverified" || job?.legacy_review_state === "historical") return null;
-            return <ShuttleEdit key={direction} direction={direction} job={job} detail={detail} routes={routes} />;
+            return <ShuttleEdit key={direction} direction={direction} job={job} detail={detail} routes={routes}
+              quotedVehicles={(direction === "departure" ? quote?.departureShuttle : quote?.returnShuttle)?.quotedVehicles} />;
           })}
           {currentPreview?.quote ? <PriceBreakdown quote={currentPreview.quote} />
             : !previewKey || (currentPreview && !currentPreview.error) ? quote && <PriceBreakdown quote={quote} /> : null}
@@ -206,6 +243,7 @@ export function BookingEditor({ detail, routes, quote }: { detail: EditDetail; r
             {quote && <div className="space-y-2"><h3 className="text-sm font-semibold">Original quote</h3><PriceBreakdown quote={quote} /></div>}
             <div className="space-y-2"><h3 className="text-sm font-semibold">Revised quote</h3><PriceBreakdown quote={revisedQuote} /></div>
           </div>
+          <ShortfallReview quote={revisedQuote} checked={accepted} onChange={setAccepted} />
           <label className="flex items-start gap-2 text-sm">
             <input className="mt-1" type="checkbox" checked={approved} onChange={event => setApproved(event.target.checked)} />
             The customer has approved this revised quote.
@@ -213,8 +251,9 @@ export function BookingEditor({ detail, routes, quote }: { detail: EditDetail; r
         </div>}
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" className={secondary} onClick={() => dialog.current?.close()}>Go back</button>
-          <button type="button" className={primary} disabled={revisedQuote !== null && !approved} onClick={() => {
+          <button type="button" className={primary} disabled={revisedQuote !== null && (!approved || (!!revisedQuote.capacityReview && !accepted))} onClick={() => {
             const data = staged.current;
+            if (revisedQuote?.capacityReview && accepted) data?.set("reviewShortfall", "on");
             dialog.current?.close();
             if (data) startTransition(() => dispatch(data));
           }}>Save changes</button>
@@ -232,9 +271,12 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
   const [checkingBalance, refreshBalance] = useTransition();
   const [backdate, setBackdate] = useState(false);
   const [checking, check] = useTransition();
+  const [accepted, setAccepted] = useState(false);
   const [confirmation, setConfirmation] = useState<Awaited<ReturnType<typeof reviewVehicleConfirmation>>>();
   const dialog = useRef<HTMLDialogElement>(null);
   const form = useRef<HTMLFormElement>(null);
+  // The confirmation RPC returns a new quote only when pricing changes.
+  const reviewedQuote = confirmation?.quote ?? quote;
   const shuttleJobs = detail.jobs.filter(job => !job.dispatch_past && (!job.legacy_review_state || job.legacy_review_state === "verified")
     && ["draft", "scheduled", "in_transit"].includes(job.status));
   const canReview = booking.status === "draft" || booking.status === "pending_confirmation";
@@ -243,6 +285,7 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
   const attendance = operation === "check_in" || operation === "check_out";
   const needsReason = operation === "reject" || operation === "cancel";
   function reviewConfirmation(data: FormData) {
+    setAccepted(false);
     check(async () => setConfirmation(await reviewVehicleConfirmation(booking.id, booking.updated_at, data)));
   }
   if (!operations.length) return null;
@@ -261,10 +304,9 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
           }
           setConfirmation(undefined);
           dialog.current?.showModal();
-          if (item === "confirm" && !shuttleJobs.length) reviewConfirmation(new FormData());
         }}>{operationLabels[item]}</button>)}
       </div>
-      <dialog ref={dialog} className={dialogStyle} aria-labelledby="booking-operation-title" onCancel={event => {
+      <dialog ref={dialog} className={dialogStyle + (operation === "confirm" ? " md:max-w-3xl" : "")} aria-labelledby="booking-operation-title" onCancel={event => {
         if (pending || checking) event.preventDefault();
       }}>
         <form action={action} ref={form} className="space-y-4" key={operation}>
@@ -272,12 +314,15 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
           <input type="hidden" name="operation" value={operation} />
           <input type="hidden" name="confirmed" value="on" />
           {operation === "confirm" && <p className="text-sm text-slate-600">Confirmation reserves parking spaces and any required shuttle vehicle capacity. Driver staffing is managed in Dispatch.</p>}
-          {operation === "confirm" && shuttleJobs.length > 0 && <div className="space-y-3">
+          {operation === "confirm" && <div className="space-y-3">
             {shuttleJobs.map(job => <Field key={job.id} label={job.job_type === "departure" ? "Vehicles needed for departure" : "Vehicles needed for return"}>
               <input className={input} name={"vehicles." + job.job_type} type="number" min={1} max={100} step={1} required
                 readOnly={checking || pending} onChange={() => setConfirmation(undefined)} />
             </Field>)}
-            <p className="text-sm text-slate-600">These counts will be used to calculate the shuttle fare and plan assignments in Dispatch.</p>
+            <p className="text-sm text-slate-600">{shuttleJobs.length
+              ? "These counts will be used to calculate the shuttle fare and plan assignments in Dispatch."
+              : detail.jobs.length ? "No active shuttle trips need a vehicle count."
+              : "Parking only. To add a shuttle, go back and open Edit booking details."}</p>
             <button type="button" className={secondary} disabled={checking || pending || (!!confirmation && !confirmation.error)}
               onClick={() => { if (form.current?.reportValidity()) reviewConfirmation(new FormData(form.current)); }}>
               Review pricing
@@ -286,16 +331,25 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
           {operation === "cancel" && <p className="text-sm text-slate-600">Cancellation releases reserved parking and shuttle resources. The booking history is kept.</p>}
           {operation === "confirm" && checking && <p role="status">Checking pricing and shuttle vehicle capacity…</p>}
           {operation === "confirm" && confirmation?.error && <p role="alert" className="text-sm text-red-700">{confirmation.error}</p>}
-          {operation === "confirm" && confirmation?.quote && <div className="space-y-3">
-            <p className="text-sm font-semibold">The quote has changed. Share the revised pricing with the customer before confirming.</p>
-            <div className="grid gap-3 lg:grid-cols-2">
+          {operation === "confirm" && confirmation && !confirmation.error && <div className="space-y-3">
+            <p role="status" className="text-sm font-semibold">{confirmation.quote
+              ? "The quote has changed. Share the revised pricing with the customer before confirming."
+              : quote ? "Pricing reviewed. The total is unchanged at " + formatMyr(quote.total) + "."
+              : "No saved quote is available for comparison. Verify the agreed price before confirming."}</p>
+            <div className="grid gap-3 md:grid-cols-2">
               {quote && <div className="space-y-2"><h3 className="text-sm font-semibold">Submitted quote</h3><PriceBreakdown quote={quote} /></div>}
-              <div className="space-y-2"><h3 className="text-sm font-semibold">Revised quote</h3><PriceBreakdown quote={confirmation.quote} /></div>
+              {reviewedQuote && <div className="space-y-2">
+                <h3 className="text-sm font-semibold">{confirmation.quote ? "Revised quote" : "Reviewed quote"}</h3>
+                <PriceBreakdown quote={reviewedQuote} />
+              </div>}
             </div>
-            <input type="hidden" name="approvedQuote" value={JSON.stringify(confirmation.quote)} />
-            <label className="flex items-start gap-2 text-sm">
-              <input type="checkbox" name="customerApproved" required className="mt-1" /> The customer approved this revised quote.
-            </label>
+            {confirmation.quote && <>
+              <ShortfallReview quote={confirmation.quote} checked={accepted} onChange={setAccepted} />
+              <input type="hidden" name="approvedQuote" value={JSON.stringify(confirmation.quote)} />
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" name="customerApproved" required className="mt-1" /> The customer approved this revised quote.
+              </label>
+            </>}
           </div>}
           {attendance && <>
             {checkingBalance ? <p role="status" className="text-sm">Checking payment balance…</p>
@@ -322,7 +376,7 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           <div className="flex justify-end gap-2">
             <button type="button" className={secondary} disabled={pending || checking} onClick={() => dialog.current?.close()}>Go back</button>
-            <button className={primary} disabled={pending || (attendance && checkingBalance) || (operation === "confirm" && (checking || !confirmation || !!confirmation.error))}>
+            <button className={primary} disabled={pending || (attendance && checkingBalance) || (operation === "confirm" && (checking || !confirmation || !!confirmation.error || (!!confirmation.quote?.capacityReview && !accepted)))}>
               {pending ? "Saving..." : operationLabels[operation]}
             </button>
           </div>

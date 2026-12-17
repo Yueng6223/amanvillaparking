@@ -150,4 +150,37 @@ test("scheduled parking rates and discounts follow Malaysia billable periods and
   await assert.rejects(rows(`insert into public.scheduled_parking_rates (name, parking_type, daily_rate, start_date, end_date)
     values ('Direct overlap', 'uncovered', 5, '2047-01-01','2047-01-01')`), { code: "23P01" });
   await db.exec(await readFile(new URL("../supabase/schema-audit/verify-scheduled-parking-pricing.sql", import.meta.url), "utf8"));
+
+  // Replace the all-time percentage tier with whole-day awards. A promotion
+  // splits the quote into groups but must not restart the count.
+  await db.exec("update public.long_stay_discounts set active=false");
+  const saveFree = (min=10, mode="free_every_10") => rows(
+    "select public.admin_save_long_stay_discount(null,$1,null,'0',true,false,'all_time',null,null,'save',$2)", [min,mode]);
+  await role("authenticated", driver);
+  await assert.rejects(saveFree(), {code:"42501"});
+  await role("authenticated", admin);
+  await assert.rejects(saveFree(9), {code:"PR004"});
+  await assert.rejects(saveFree(10,"invalid"), {code:"PR004"});
+  await saveFree();
+  await assert.rejects(discount(10,"10"), {code:"PR007"});
+  const begin = "2050-01-01T10:00+08:00";
+  for (const days of [9,10,11,19,20,21,29,30,31,40]) {
+    const finish = new Date(Date.parse(begin) + days*86400000).toISOString();
+    const q = await preview(begin, finish, "covered", 2);
+    const count = Math.floor(days/10);
+    assert.equal(q.days,days);
+    assert.equal(q.parkingGroups.reduce((n,g)=>n+(g.freeDays??0),0),count);
+    assert.equal(q.total, ((days-count)*15*2).toFixed(2));
+  }
+  const partialTenth = await preview(begin, "2050-01-10T10:01+08", "uncovered");
+  assert.deepEqual([partialTenth.days,partialTenth.discount,partialTenth.total], [10,"9.00","81.00"]);
+  await rate("Day ten", "uncovered", "5.50", "2050-01-10", "2050-01-10");
+  const mixed = await preview(begin, "2050-01-21T10:00+08", "uncovered");
+  assert.deepEqual(mixed.parkingGroups.map(g=>g.freeDays),[0,1,1]);
+  assert.deepEqual([mixed.discount,mixed.total],["14.50","162.00"]);
+  const [{id:free}] = await rows("select id from public.long_stay_discounts where discount_mode='free_every_10'");
+  await rows("select public.admin_save_long_stay_discount($1,10,null,'0',true,false,'date_range','2050-01-10','2050-01-19','save','free_every_10')",[free]);
+  const limited = await preview(begin, "2050-01-21T10:00+08", "uncovered");
+  assert.equal(limited.discount,"5.50");
+  assert.deepEqual(await snapshot(booking.id), [{revision:1,quote:split},{revision:2,quote:revised}]);
 });

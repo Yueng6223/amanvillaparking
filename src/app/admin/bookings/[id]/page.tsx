@@ -25,6 +25,7 @@ const entityNames: Record<string, string> = { booking_undo: "Booking", bookings:
 function activity(entry: BookingDetail["history"][number]) {
   const previous = entry.old_data;
   const next = entry.new_data;
+  if (entry.table_name === "booking_reference_override") return "Approved reuse of " + next?.reference;
   if (entry.table_name === "booking_undo") return "Undid " + String(next?.operation).replace("_", "-");
   if (entry.table_name === "shuttle_issues") return "Driver reported " + (next?.kind === "delay" ? "a delay" : "a problem");
   if (entry.table_name === "shuttle_assignments" && entry.action === "update" && previous && next?.driver_progress !== previous.driver_progress) return "Driver progress updated";
@@ -97,6 +98,12 @@ function ShuttleOverview({ detail }: { detail: BookingDetail }) {
               : job.legacy_review_state === "historical" ? "Historical request" : job.status.replaceAll("_", " ")
           }</h3>
           <p>{job.pickup_location} to {job.destination}</p>
+          {detail.booking.status === "confirmed" && !job.dispatch_past && !["completed", "cancelled"].includes(job.status)
+            && (job.scheduled_pickup_at || job.requested_pickup_at) &&
+            <Link className="inline-block font-medium text-teal-800 underline" prefetch={false}
+              href={`/admin/dispatch?view=day&from=${malaysiaDate(new Date(job.scheduled_pickup_at ?? job.requested_pickup_at!))}&job=${job.id}`}>
+              Open {job.job_type} in Dispatch
+            </Link>}
           <p>Transfer arrangement · {transferLabel(job.transfer_preference, job.job_type)}</p>
           <p>Requested pickup {displayDate(job.requested_pickup_at)}</p>
           <p>Scheduled pickup {displayDate(job.scheduled_pickup_at)} · End {displayDate(job.expected_end_at)}</p>
@@ -162,7 +169,7 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
   if (error) return <>{back}<p role="alert">This booking could not be loaded. Refresh to try again.</p></>;
   if (!data) notFound();
   const detail = data as BookingDetail;
-  const option = (undo.data as UndoOption[] | null)?.[0];
+  const options = (undo.data ?? []) as UndoOption[];
   const { booking } = detail;
   const legacy = booking.legacy_booking_id ? await client.rpc("admin_legacy_booking_review", { p_booking: id }) : null;
   const legacyReview = legacy?.data as (LegacyReview & { capacity_review: boolean; evaluated_at: string }) | null;
@@ -180,7 +187,7 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
             className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-teal-800">
             Print / Save as PDF
           </Link>
-          {option && <UndoBookingAction key={option.token} option={option} />}
+          {options.map(option => <UndoBookingAction key={option.token} option={option} />)}
           {booking.reference && <BookingRecordActions key={booking.updated_at} id={booking.id} version={booking.updated_at} reference={booking.reference} />}
         </div>} />
       <div className="space-y-4">

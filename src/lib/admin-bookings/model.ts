@@ -31,7 +31,7 @@ export const undoLabels = {
   confirm: "Undo confirmation", cancel: "Undo cancellation", reject: "Undo rejection",
   delete: "Undo deletion", check_in: "Undo check-in", check_out: "Undo check-out",
 } as const;
-export type UndoOption = { token: string; operation: keyof typeof undoLabels; reference: string; performed_at: string };
+export type UndoOption = { token: string; operation: keyof typeof undoLabels; later?: (keyof typeof undoLabels)[]; reference: string; performed_at: string };
 
 export type Status = keyof typeof statusLabels;
 export type Staffing = keyof typeof staffingLabels;

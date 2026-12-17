@@ -29,7 +29,7 @@ export function DispatchEditor({ job, initial, closeHref, savedHref }: {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [version] = useState(job.version);
-  const [pairs, setPairs] = useState(() => draftPairs(job, initial.result));
+  const [pairs, setDraftPairs] = useState(() => draftPairs(job, initial.result));
   const [original, setOriginal] = useState(() => pairValues(pairs));
   const nextPair = useRef(0);
   const [availability, setAvailability] = useState(initial.result ?? null);
@@ -137,6 +137,7 @@ export function DispatchEditor({ job, initial, closeHref, savedHref }: {
       data.append("vehicleId", pair.vehicleId);
       data.append("profileId", pair.profileId);
     }
+    if (belowConfirmed && allowIncomplete && pairs.length && !missingDriver) data.set("acceptFewer", "on");
     if (shortage && override) {
       data.set("override", "on");
       data.set("reason", reason);
@@ -153,6 +154,13 @@ export function DispatchEditor({ job, initial, closeHref, savedHref }: {
     });
   }
 
+  function setPairs(next: Parameters<typeof setDraftPairs>[0]) {
+    setDraftPairs(next);
+    setAllowIncomplete(false);
+    setOverride(false);
+    setReason("");
+  }
+
   function updatePair(key: string, fieldName: "driverId" | "vehicleId" | "profileId", value: string) {
     setPairs(current => current.map(pair => pair.key !== key ? pair :
       fieldName === "vehicleId" ? { ...pair, vehicleId: value, profileId: "" } : { ...pair, [fieldName]: value }));
@@ -166,7 +174,7 @@ export function DispatchEditor({ job, initial, closeHref, savedHref }: {
   const status = saving ? "Saving assignment…" : checking ? "Checking availability…" : stale ? "Trip changed. Reopen to continue."
     : !availability ? "Availability not verified" : valid ? incomplete ? "Ready to save without full staffing" : "Ready to save"
       : resourceProblems.length || duplicates ? "Resolve assignment conflicts" : missingVehicle ? "Select a vehicle for each pair"
-        : belowConfirmed && !allowIncomplete ? "Add pairs to meet the confirmed vehicle count"
+        : belowConfirmed && !allowIncomplete ? "Review the vehicle count or add another pair"
           : incomplete && !allowIncomplete ? "Select a driver for each pair" : "Review the capacity warning";
 
   return <dialog ref={dialog} id="dispatch-editor" aria-labelledby="dispatch-editor-title"
@@ -209,6 +217,7 @@ export function DispatchEditor({ job, initial, closeHref, savedHref }: {
             : job.legacy_review_state === "unverified" ? "Verify the legacy shuttle details in the booking before assigning resources."
               : "This trip is read-only in its current status."}
         </p>}
+        {job.shortfall_reviewed && !dirty && <p className={warning}>Understaffed · The current assignment was reviewed.</p>}
         {canCheck && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 text-sm">
           <p className="font-medium text-slate-700" role="status">{checking ? "Checking availability…" : availability
             ? `${availability.recommendation.availableDrivers} available drivers · ${availability.recommendation.availableVehicles} available vehicles`
@@ -248,6 +257,16 @@ export function DispatchEditor({ job, initial, closeHref, savedHref }: {
           }}>Add pair</button>
           {duplicates && <p role="alert" className={errorStyle}>Use a different driver and vehicle for each pair.</p>}
           {!!resourceProblems.length && <ul role="alert" className={errorStyle}>{resourceProblems.map(problem => <li key={problem}>{problem}</li>)}</ul>}
+          {incomplete && !missingVehicle && <div className={warning + " space-y-1"}>
+            <label className="flex items-start gap-2">
+              <input type="checkbox" className="mt-1" checked={allowIncomplete}
+                onChange={event => setAllowIncomplete(event.target.checked)} />
+              {!pairs.length ? "Save the schedule without assignments" : missingDriver ? "Save these vehicles without all drivers"
+                : `Confirm ${pairs.length} of ${job.confirmed_vehicle_count} vehicles and save as understaffed`}
+            </label>
+            <p>{!pairs.length || missingDriver ? "This trip will still need a driver and vehicle for each assignment."
+              : "The trip will keep its yellow Understaffed label. The confirmed fare stays the same."}</p>
+          </div>}
           {shortage && <div className={warning + " space-y-2"}>
             <p className="font-semibold">The draft does not meet passenger or luggage requirements.</p>
             <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={override}
@@ -276,9 +295,6 @@ export function DispatchEditor({ job, initial, closeHref, savedHref }: {
               </div>
               <ul>{[...drivers, ...vehicles].filter(resource => resource.issue).map(resource =>
                 <li key={resource.id}>{resource.name} · {resource.issue && resourceIssues[resource.issue]}</li>)}</ul>
-              {incomplete && <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={allowIncomplete} disabled={pending || stale}
-                onChange={event => setAllowIncomplete(event.target.checked)} />{belowConfirmed ? "Save as partially staffed"
-                  : pairs.length ? "Save these vehicles without all drivers" : "Save the schedule without assignments"}</label>}
             </>}
           </div>
         </details>

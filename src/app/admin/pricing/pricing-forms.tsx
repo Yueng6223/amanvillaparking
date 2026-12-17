@@ -13,7 +13,7 @@ const secondary = "inline-flex min-h-9 items-center justify-center gap-2 rounded
 const dialogStyle = "fixed inset-0 m-auto max-h-[90dvh] w-[92vw] max-w-[30rem] overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-xl backdrop:bg-slate-950/50";
 
 export type Rates = { covered: number; uncovered: number };
-export type Discount = { id: string; min_days: number; max_days: number | null; percentage: number; active: boolean;
+export type Discount = { discount_mode: "percentage" | "free_every_10"; id: string; min_days: number; max_days: number | null; percentage: number; active: boolean;
   validity_type: "all_time" | "date_range"; start_date: string | null; end_date: string | null };
 export type ScheduledRate = { id: string; name: string; parking_type: keyof Rates; daily_rate: number;
   start_date: string; end_date: string; is_active: boolean };
@@ -77,7 +77,7 @@ export function ParkingRates({ rates }: { rates: Rates | null }) {
 
 type DiscountResult = Awaited<ReturnType<typeof saveDiscount>>;
 
-const emptyDraft = { id: null as string | null, min: "", max: "", percentage: "", active: true,
+const emptyDraft = { mode: "percentage", id: null as string | null, min: "", max: "", percentage: "", active: true,
   validity: "all_time", start: "", end: "" };
 const actionClass = "min-h-8 rounded-md px-1.5 font-medium disabled:opacity-60 sm:px-2";
 const rowButton = actionClass + " text-teal-800 hover:bg-teal-50";
@@ -245,19 +245,22 @@ export function Discounts({ tiers, today }: { tiers: Discount[]; today: string }
   const [result, setResult] = useState<DiscountResult | null>(null);
   const [pending, run] = useTransition();
   const active = tiers.filter(tier => tier.active);
-  const hasInversion = active.some(tier => active.some(other => other.min_days < tier.min_days && other.percentage > tier.percentage));
+  const percentages = active.filter(tier => tier.discount_mode !== "free_every_10");
+  const freeDays = draft.mode === "free_every_10";
+  const hasInversion = percentages.some(tier => percentages.some(other => other.min_days < tier.min_days && other.percentage > tier.percentage));
   const min = Number(draft.min);
   const max = draft.max === "" ? null : Number(draft.max);
   const conflicting = draft.active && active.some(tier => tier.id !== draft.id && min === tier.min_days
     && tier.validity_type === draft.validity && (draft.validity === "all_time" ||
       (draft.start && draft.end && tier.start_date && tier.end_date && draft.start <= tier.end_date && tier.start_date <= draft.end)));
-  const lowerPercentage = draft.active && draft.percentage !== "" && active.some(tier => tier.id !== draft.id &&
+  const lowerPercentage = !freeDays && draft.active && draft.percentage !== "" && percentages.some(tier => tier.id !== draft.id &&
     rangesOverlap(min, max, tier) && (min > tier.min_days && Number(draft.percentage) < tier.percentage ||
       min < tier.min_days && Number(draft.percentage) > tier.percentage));
 
   function openEditor(tier?: Discount) {
     setDraft(tier ? {
       id: tier.id,
+      mode: tier.discount_mode ?? "percentage",
       min: String(tier.min_days),
       max: tier.max_days === null ? "" : String(tier.max_days),
       percentage: String(tier.percentage),
@@ -321,7 +324,7 @@ export function Discounts({ tiers, today }: { tiers: Discount[]; today: string }
         <tr>
           <th scope="col" aria-sort="ascending" className={cellClass + " font-medium"}>Parking duration</th>
           <th scope="col" className={cellClass + " font-medium"}>
-            Discount<span className="sr-only sm:not-sr-only"> percentage</span>
+            Discount
           </th>
           <th scope="col" className={cellClass + " hidden font-medium sm:table-cell"}>Validity</th>
           <th scope="col" className={cellClass + " font-medium"}>Status</th>
@@ -335,7 +338,7 @@ export function Discounts({ tiers, today }: { tiers: Discount[]; today: string }
             <th scope="row" className={cellClass + " wrap-anywhere font-medium text-slate-900"}>{duration(tier)}
               <span className="block text-xs font-normal text-slate-600 sm:hidden">{validity}</span>
             </th>
-            <td className={cellClass + " tabular-nums"}>{tier.percentage}%</td>
+            <td className={cellClass + " tabular-nums"}>{tier.discount_mode === "free_every_10" ? "1 free day per 10 days" : tier.percentage + "%"}</td>
             <td className={cellClass + " hidden sm:table-cell"}>{validity}</td>
             <td className={cellClass}><PricingStatus enabled={tier.active} start={tier.start_date} end={tier.end_date} today={today} /></td>
             <td className={cellClass}>
@@ -362,8 +365,21 @@ export function Discounts({ tiers, today }: { tiers: Discount[]; today: string }
       <form key={editorKey} method="post" onSubmit={saveTier} className="space-y-4">
         <h3 id="discount-editor-heading" className="text-lg font-semibold">{draft.id ? "Edit discount" : "Add discount"}</h3>
         <fieldset disabled={pending} className="space-y-3 text-sm">
+          <label className="block font-medium">Discount mode
+            <select name="mode" className={input} value={draft.mode} onChange={event => {
+              const mode = event.target.value;
+              setDraft({ ...draft, mode, min: mode === "free_every_10" ? "10" : draft.min });
+            }}>
+              <option value="percentage">Percentage</option>
+              <option value="free_every_10">1 free parking day for every 10 days</option>
+            </select>
+          </label>
+          {freeDays && <p className="rounded-lg bg-teal-50 p-3 text-teal-950">
+            Days 10, 20, 30 and so on are free for each parking space at that day’s rate.
+            A 19-day stay costs 18 days. A 20-day stay also costs 18 days. Shuttle fares stay the same.
+          </p>}
           <label className="block font-medium">Minimum billable days
-            <input name="min" type="number" className={input} min="1" max="999999999" step="1" required
+            <input name="min" type="number" readOnly={freeDays} className={input + " read-only:bg-slate-100"} min="1" max="999999999" step="1" required
               value={draft.min} onChange={event => setDraft({ ...draft, min: event.target.value })} />
           </label>
           <div>
@@ -373,10 +389,10 @@ export function Discounts({ tiers, today }: { tiers: Discount[]; today: string }
             </label>
             <p id="discount-max-help" className="mt-1 text-sm text-slate-600">Leave empty for an unlimited maximum duration.</p>
           </div>
-          <label className="block font-medium">Discount percentage
+          {!freeDays && <label className="block font-medium">Discount percentage
             <input name="percentage" type="number" className={input} min="0" max="100" step="0.01" required
               value={draft.percentage} onChange={event => setDraft({ ...draft, percentage: event.target.value })} />
-          </label>
+          </label>}
           <label className="block font-medium">Validity period
             <select name="validity" className={input} value={draft.validity} onChange={event => setDraft({ ...draft, validity: event.target.value })}>
               <option value="all_time">All time</option>

@@ -83,6 +83,17 @@ test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, sha
       assert.fail("The independent session did not wait on the expected PostgreSQL lock: " + event);
     }
 
+    const left = await create("NUM111", "2038-04-01T10:00+08", "2038-04-02T10:00+08");
+    const right = await create("NUM222", "2038-04-01T10:00+08", "2038-04-02T10:00+08");
+    const editNumber = (client, b) => client.query(
+      "select public.admin_edit_booking_reference($1,$2,'294')", [b.id,b.version]);
+    await first.query("begin");
+    await editNumber(first,left);
+    const collision = editNumber(second,right).then(()=>null,e=>e);
+    await expectLockWait();
+    await first.query("commit");
+    assert.equal((await collision)?.code, "BR002");
+
     const promotion = (session, name, start, end) => session.query(
       "select public.admin_save_scheduled_parking_rate(null,$1,'uncovered','7',$2,$3,true,false)",
       [name, start, end],

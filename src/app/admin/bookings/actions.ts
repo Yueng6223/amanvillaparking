@@ -41,15 +41,16 @@ function mutationError(error: { code: string; message: string }) {
   if (error.code === "PR001") return "Configure the booking rates in Pricing & Discounts.";
   if (error.code === "PR002") return "Pricing changed. Review the updated quote before saving.";
   if (error.code === "PR005") return "Set a fare for the selected route in Shuttle Routes.";
-  if (error.code === "PR006") return "Shuttle vehicles cannot cover these trips at the requested times. Review the vehicle schedule and pickup times.";
+  if (error.code === "PR006") return "No available vehicle combination fits this trip. Check seats, luggage, vehicle count and pickup time.";
   if (error.code === "TR001") return "Choose a transfer arrangement for each shuttle.";
   if (error.code === "PR007") return "Check the passenger and luggage counts.";
+  if (error.code === "VC002") return "More vehicles are already assigned. Review the assignments in Dispatch before reducing the count.";
   if (error.code === "VC001") return "Enter the number of vehicles needed for each active shuttle. Reload if the trips have changed.";
   if (error.code === "RT004") return "Enter a requested pickup time for each shuttle.";
   if (error.code === "PH001") return "Check the booking phone numbers and try again.";
   if (error.code === "BT001") return "Enter a valid date and time in Malaysia, up to now.";
   if (error.code === "BT002") return "Check-out must be after actual check-in.";
-  if (error.code === "BU001") return "Undo is no longer available. Reload to check the latest booking.";
+  if (error.code === "BU001") return "The booking history changed. Reload and review the available actions.";
   if (error.code === "23505") return "A booking number or linked record is already in use. Nothing was restored.";
   if (error.code === "23P01" || error.code === "P0001" && /assignment|shuttle/i.test(error.message))
     return "A driver or vehicle is unavailable. Check Dispatch before retrying.";
@@ -85,7 +86,7 @@ export async function reviewBookingEdit(id: string, version: string, form: FormD
   const input = await readEdit(id, version, form);
   if (!input.data) return { error: input.error };
   const { data, error } = await input.client.rpc("preview_admin_booking_revision", {
-    p_id: id, p_version: version, p_data: input.data,
+    p_id: id, p_version: version, p_data: { ...input.data, reviewShortfall: true },
   });
   if (error) return { error: mutationError(error) };
   return { quote: data as BookingQuote | null };
@@ -102,7 +103,8 @@ export async function saveBooking(id: string, version: string, _previous: string
   }
 
   const { data, error } = await input.client.rpc("admin_save_booking", {
-    p_id: id, p_version: version, p_data: { ...input.data, ...(reviewedQuote !== undefined ? { reviewedQuote } : {}) },
+    p_id: id, p_version: version, p_data: { ...input.data,
+      ...(form.get("reviewShortfall") === "on" ? { reviewShortfall: true } : {}), ...(reviewedQuote !== undefined ? { reviewedQuote } : {}) },
   });
   if (error) return mutationError(error);
   if (typeof data !== "string" || !isUuid(data)) return "The booking could not be saved.";
@@ -121,10 +123,12 @@ export async function reviewVehicleConfirmation(id: string, version: string, for
   if (!isUuid(id) || !version) return { error: "Invalid booking." };
   const counts = confirmationVehicleCounts(form);
   if (!counts) return { error: "Enter a whole number from 1 to 100 for each shuttle." };
-  const { data, error } = await client.rpc("admin_preview_vehicle_confirmation", {
-    p_id: id, p_version: version, p_vehicle_counts: counts,
+  const preview = (reviewShortfall: boolean) => client.rpc("admin_preview_vehicle_confirmation", {
+    p_id: id, p_version: version, p_vehicle_counts: reviewShortfall ? { ...counts, reviewShortfall } : counts,
   });
-  if (error?.code === "PR006") return { error: "The entered vehicle counts cannot cover these trips at the requested times. Review the counts, pickup times, and fleet availability." };
+  const strict = await preview(false);
+  const { data, error } = strict.error?.code === "PR006" ? await preview(true) : strict;
+  if (error?.code === "PR006") return { error: "No available fleet plan covers these trips. Check pickup times, vehicle availability and capacity in Dispatch." };
   return error ? { error: mutationError(error) } : { quote: data as BookingQuote | null };
 }
 
@@ -142,12 +146,13 @@ export async function changeBooking(id: string, version: string, _previous: stri
     try { approved = JSON.parse(formText(form, "approvedQuote")); }
     catch { return "Review the updated quote before confirming."; }
   }
-  const entered = formText(form, "actualTime");
-  const actual = entered ? time(entered) : null;
-  if (!actual && (entered || formText(form, "timing") === "earlier")) return mutationError({ code: "BT001", message: "" });
+  const backdate = (input.operation === "check_in" || input.operation === "check_out") && formText(form, "timing") === "earlier";
+  const actual = backdate ? time(formText(form, "actualTime")) : null;
+  if (backdate && !actual) return mutationError({ code: "BT001", message: "" });
   const { error } = await client.rpc("admin_perform_booking_action", {
     p_id: id, p_version: version, p_operation: input.operation, p_actual: actual,
-    p_approved: approved, p_vehicle_counts: vehicleCounts, p_reason: input.reason,
+    p_approved: approved, p_vehicle_counts: input.operation === "confirm" && form.get("reviewShortfall") === "on"
+      ? { ...vehicleCounts, reviewShortfall: true } : vehicleCounts, p_reason: input.reason,
   });
   if (error) return mutationError(error);
   refreshBooking(id);
@@ -176,9 +181,13 @@ export async function undoBooking(token: string, _previous: string, form: FormDa
   redirect(basePath + "/" + data);
 }
 
+type RecordResult = string | {
+  input: string; number: string; currentCount: number; aliasCount: number; challenge: string;
+};
+
 export async function updateBookingRecord(
-  id: string, version: string, operation: "editReference" | "delete", _previous: string, form: FormData,
-) {
+  id: string, version: string, operation: "editReference" | "delete", previous: RecordResult, form: FormData,
+): Promise<RecordResult> {
   const { client, status } = await checkAccess("admin");
   if (status !== 200) return "Active admin access is required.";
   if (!isUuid(id) || !Number.isFinite(Date.parse(version))) return "Reload the booking and try again.";
@@ -190,9 +199,22 @@ export async function updateBookingRecord(
   }
 
   const args = { p_id: id, p_version: version };
+  const acknowledged = typeof previous !== "string" && previous?.input === reference &&
+    formText(form, "duplicateConfirmed") === "on" ? previous.challenge : null;
   const { error } = deleting
     ? await client.rpc("admin_perform_booking_action", { ...args, p_operation: "delete", p_confirmation: reference })
-    : await client.rpc("admin_edit_booking_reference", { ...args, p_reference: reference });
+    : await client.rpc("admin_edit_booking_reference", {
+      ...args, p_reference: reference, ...(acknowledged ? { p_acknowledgement: acknowledged } : {}),
+    });
+  if (!deleting && error?.code === "BR002" && error.details) {
+    try {
+      const warning = JSON.parse(error.details);
+      if (/^[a-f0-9]{64}$/.test(warning.challenge) && /^AVP-\d+$/.test(warning.number)) {
+        return { input: reference, number: warning.number, currentCount: warning.currentCount,
+          aliasCount: warning.aliasCount, challenge: warning.challenge };
+      }
+    } catch { /* Older databases may return a plain-text conflict. */ }
+  }
   if (error) return mutationError(error);
 
   refreshBooking(id);

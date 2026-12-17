@@ -15,6 +15,7 @@ export function draftPairs(job: DispatchJob, availability?: Availability | null)
     key: pair.id, driverId: pair.driver_id ?? "", vehicleId: pair.vehicle_id ?? "", profileId: pair.capacity_profile_id ?? "",
   }));
   const confirmed = job.confirmed_vehicle_count ?? 0;
+  if (job.shortfall_reviewed && existing.length) return existing;
   if (existing.length) return [
     ...existing,
     ...Array.from({ length: Math.max(0, confirmed - existing.length) }, (_, index) => ({

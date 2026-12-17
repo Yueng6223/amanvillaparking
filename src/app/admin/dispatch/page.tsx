@@ -7,7 +7,7 @@ import { isUuid } from "@/lib/admin-bookings/input";
 import { requirePageRole } from "@/lib/auth/authorize";
 import { dispatchAvailability } from "@/lib/dispatch/availability";
 import { readDispatchJob } from "@/lib/dispatch/job";
-import { isOpenTrip, matchesDispatchFilter, readDispatchBoard, readStaffingQueue, readTripReports, tripNeedsAttention, upcomingTrips } from "@/lib/dispatch/board";
+import { hasReviewedShortfall, isOpenTrip, matchesDispatchFilter, readDispatchBoard, readStaffingQueue, readTripReports, tripNeedsAttention, upcomingTrips } from "@/lib/dispatch/board";
 import { dispatchFilters, type DispatchJob } from "@/lib/dispatch/model";
 import { addDays, weekStart } from "@/lib/operations/dates";
 import type { OperationsDashboard } from "@/lib/operations/model";
@@ -34,7 +34,8 @@ function value(query: Query, key: string) {
   return typeof query[key] === "string" ? query[key].trim() : "";
 }
 
-function WeekOverview({ from, reports, href }: {
+function WeekOverview({ from, reports, href, reviewed }: {
+  reviewed: DispatchJob[];
   from: string; reports: Record<string, OperationsDashboard>; href: (day: string) => string;
 }) {
   const dates = Array.from({ length: 7 }, (_, index) => addDays(from, index));
@@ -46,6 +47,10 @@ function WeekOverview({ from, reports, href }: {
         const counts = report?.week?.find(row => row.day === date);
         const dayStart = Date.parse(date + "T00:00:00+08:00");
         const dayEnd = Date.parse(addDays(date, 1) + "T00:00:00+08:00");
+        // The dashboard counts physical shortfalls, even when already reviewed.
+        const accepted = reviewed.filter(job => job.scheduled_pickup_at && job.expected_end_at &&
+          Date.parse(job.scheduled_pickup_at) < dayEnd && Date.parse(job.expected_end_at) > dayStart).length;
+        const pending = Math.max(0, (counts?.understaffed ?? 0) - accepted);
         const assigned = new Set(report?.timeline?.filter(entry =>
           Date.parse(entry.starts) < dayEnd && Date.parse(entry.ends) > dayStart).map(entry => entry.job_id)).size;
         return <li key={date} className="min-w-0">
@@ -53,7 +58,7 @@ function WeekOverview({ from, reports, href }: {
             <p className="font-semibold text-teal-800 underline">{shortDate.format(new Date(date + "T00:00:00Z"))}</p>
             {counts ? <div className="space-y-1 text-xs text-slate-700">
               <p>{counts.jobs} {counts.jobs === 1 ? "trip" : "trips"}</p>
-              <p className={counts.understaffed ? "font-semibold text-amber-900" : ""}>{counts.understaffed} {counts.understaffed === 1 ? "trip pending" : "trips pending"}</p>
+              <p className={pending ? "font-semibold text-amber-900" : ""}>{pending} {pending === 1 ? "trip pending" : "trips pending"}</p>
               <p>{assigned} {assigned === 1 ? "trip assigned" : "trips assigned"}</p>
             </div> : <p className="text-xs text-slate-600">Counts unavailable</p>}
           </Link>
@@ -90,6 +95,9 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
   const rawFilter = value(query, "filter");
   const staffingQueue = rawFilter === "needs-staffing";
   const filter = staffingQueue || Object.hasOwn(dispatchFilters, rawFilter) ? rawFilter : "";
+  // Keep the calendar, exports and driver schedule scoped to the selected date.
+  // The landing page also surfaces the first page of staffing work on other dates.
+  const overview = !filter && !fromInput && !toInput && !rawView;
   const rawPage = value(query, "page");
   const requestedPage = /^\d{1,7}$/.test(rawPage) ? Math.max(1, Number(rawPage)) : 1;
   const rawJob = value(query, "job");
@@ -105,13 +113,16 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
       ]);
       const queue = staffingQueue ? staffing : null;
       const jobs = staffingQueue ? queue?.jobs ?? null : dateJobs;
-      return { jobs, queue, staffingTotal: staffing?.total, ...(await readTripReports(client, jobs ?? [])) };
+      const onBoard = new Set(jobs?.map(job => job.id));
+      const otherDates = overview ? staffing?.jobs.filter(job => !onBoard.has(job.id)) ?? [] : [];
+      return { jobs, queue, otherDates, staffingTotal: staffing?.total,
+        ...(await readTripReports(client, [...(jobs ?? []), ...otherDates])) };
     })(),
     Promise.all((staffingQueue ? [] : weeks).map(week => client.rpc("admin_operations_dashboard", {
       p_from: week, p_to: addDays(week, 6), p_week: week, p_day: week, p_driver_start: null, p_driver_end: null,
     }))),
   ]);
-  const { jobs, queue, staffingTotal, reports, failed } = board;
+  const { jobs, queue, otherDates, staffingTotal, reports, failed } = board;
 
   const weekly = Object.fromEntries(planning.flatMap((result, index) =>
     result.data && !result.error ? [[weeks[index], result.data as OperationsDashboard]] : []));
@@ -124,6 +135,7 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
   const page = queue?.page ?? Math.min(requestedPage, lastPage);
   const rows = queue?.jobs ?? ordered.slice((page - 1) * pageSize, page * pageSize);
   const actionRows = staffingQueue ? rows : rows.filter(needsAttention);
+  const extraRows = page === 1 ? otherDates.filter(needsAttention) : [];
   const upcomingRows = rows.filter(job => !needsAttention(job) && isOpenTrip(job));
   const closedRows = rows.filter(job => !isOpenTrip(job));
 
@@ -135,7 +147,12 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
   // Preserve the requested page even when a save shrinks the outstanding queue.
   const selectedPage = requestedPage > 1 ? String(requestedPage) : "";
   const closeHref = href({ page: selectedPage });
-  const jobHref = (id: string) => href({ job: id, page: selectedPage });
+  const jobHref = (id: string) => {
+    const extra = extraRows.find(job => job.id === id);
+    const pickup = extra?.scheduled_pickup_at ?? extra?.requested_pickup_at;
+    return pickup ? href({ view: "day", from: malaysiaDate(new Date(pickup)), job: id })
+      : href({ job: id, page: selectedPage });
+  };
   const previous = addDays(from, -7);
   const next = addDays(from, 7);
   const dateFilter = staffingQueue ? "" : filter;
@@ -190,7 +207,7 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
               <p className="mt-1 text-xl font-semibold tabular-nums sm:text-2xl">{metric.count}</p>
             </Card>)}
           </div>
-          {view === "week" && <WeekOverview from={from} reports={weekly} href={day => href({ view: "day", from: day })} />}
+          {view === "week" && <WeekOverview from={from} reports={weekly} reviewed={jobs.filter(job => isOpenTrip(job) && hasReviewedShortfall(job) && !needsAttention(job))} href={day => href({ view: "day", from: day })} />}
         </section>}
 
         {!staffingQueue && from > to ? <p className="text-sm text-red-800" role="alert">Choose an end date on or after the start date.</p>
@@ -200,9 +217,16 @@ async function DispatchPageContent({ searchParams }: { searchParams: Promise<Que
               {staffingQueue ? "Trips needing staffing (" + queue?.total + ")" : "Trips requiring action"}
             </h2>
             {failed && <p role="alert" className="text-sm text-amber-900">Some driver reports could not be loaded.</p>}
-            <TripList jobs={actionRows} reports={reports} now={now} jobHref={jobHref}
+            {overview && staffingTotal === undefined && <p role="alert" className="text-sm text-amber-900">Staffing on other dates could not be loaded.</p>}
+            {overview && (!!extraRows.length || (staffingTotal ?? 0) > pageSize) && <div className="flex flex-wrap justify-between gap-2 text-sm text-slate-700">
+              <span>Today’s alerts and trips needing staff on other dates</span>
+              <Link href={href({ filter: "needs-staffing" })} prefetch={false} className="font-medium text-teal-800 underline">
+                All dates ({staffingTotal})
+              </Link>
+            </div>}
+            <TripList jobs={[...actionRows, ...extraRows]} reports={reports} now={now} jobHref={jobHref}
               empty={staffingQueue ? "No unassigned or partially staffed trips."
-                : lastPage > 1 ? "No trips requiring action on this page." : "No trips requiring action."} />
+                : lastPage > 1 ? "No trips requiring action on this page." : "No trips requiring action for these dates."} />
           </section>
           {!staffingQueue && <section aria-labelledby="dispatch-upcoming" className="space-y-2">
             <div className="flex flex-wrap items-start justify-between gap-2">

@@ -243,7 +243,10 @@ export function ShuttlePrice({ leg, label, language = "en" }: { leg: ShuttleQuot
     <div>
       <p className="font-medium">{label}</p>
       <p className="text-slate-600">{load.passengers} {leg.passengers} · {load.suitcases} {leg.largeSuitcases} · {load.smallSuitcases} {leg.smallSuitcases}</p>
-      <p>{leg.requiredVehicles} {language === "ms" ? "kenderaan" : leg.requiredVehicles === 1 ? "vehicle" : "vehicles"} × {formatMyr(leg.farePerVehicle)} {t.vehicleFareUnit}</p>
+      <p>{leg.quotedVehicles} {language === "ms" ? "kenderaan" : leg.quotedVehicles === 1 ? "vehicle" : "vehicles"} × {formatMyr(leg.farePerVehicle)} {t.vehicleFareUnit}</p>
+      {leg.requiredVehicles > leg.quotedVehicles && <p className="font-medium text-amber-900">
+        {language === "ms" ? "Kenderaan diperlukan untuk semua penumpang dan bagasi" : "Vehicles needed for all passengers and luggage"} · {leg.requiredVehicles}
+      </p>}
     </div>
     <p className="font-semibold">{formatMyr(leg.charge)}</p>
   </div>;
@@ -290,7 +293,10 @@ export function PriceBreakdown({ quote, language = "en", shuttleLabels, detailed
         {seasonal && <div className="flex justify-between gap-3"><dt>{ms ? "Subjumlah parkir" : "Parking subtotal"}</dt><dd>{money(quote.parking)}</dd></div>}
         {quote.parkingGroups.filter(group => group.discountId && /[1-9]/.test(group.discount)).map(group =>
           <div key={group.startsAt} className="flex justify-between gap-3">
-            <dt>{ms ? "Diskaun parkir jangka panjang" : "Long-stay discount"} · {Number(group.percentage)}%
+            <dt>{ms ? "Diskaun parkir jangka panjang" : "Long-stay discount"} · {group.freeDays !== undefined
+                ? (ms ? group.freeDays + " hari percuma setiap petak (1 bagi setiap 10 hari)"
+                  : group.freeDays + (group.freeDays === 1 ? " free day" : " free days") + " per space (1 per 10 days)")
+                : Number(group.percentage) + "%"}
               <span className="block text-slate-600">{dateRange(group.firstDate, group.lastDate)} · {group.minDays}{group.maxDays ? "–" + group.maxDays : "+"} {ms ? "hari" : "days"}
                 {group.discountStart && group.discountEnd && " · " + (ms ? "Sah " : "Valid ") + dateRange(group.discountStart, group.discountEnd)}</span>
             </dt><dd className="shrink-0">−{money(group.discount)}</dd>
@@ -318,6 +324,6 @@ export function PriceBreakdown({ quote, language = "en", shuttleLabels, detailed
     </dl>
     {savedMoney && <p className="font-medium text-teal-800">{ms ? "Anda jimat " + money(savings) + " untuk parkir." : "You saved " + money(savings) + " on parking."}</p>}
     {quote.shuttlePricingPending && <p className="text-slate-700">{t.shuttlePricingPending}</p>}
-    {!parkingTotal && (quote.departureShuttle || quote.returnShuttle) && <p className="text-slate-700">{t.shuttlePricing}</p>}
+    {!quote.capacityReview && !parkingTotal && (quote.departureShuttle || quote.returnShuttle) && <p className="text-slate-700">{t.shuttlePricing}</p>}
   </section>;
 }
