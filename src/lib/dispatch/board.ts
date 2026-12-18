@@ -38,8 +38,15 @@ export function isOpenTrip(job: DispatchJob) {
   return !job.past && (job.status === "draft" || job.status === "scheduled" || job.status === "in_transit");
 }
 
+export function hasReviewedShortfall(job: DispatchJob) {
+  return job.shortfall_reviewed === true && !job.fully_staffed && !job.conflicts && !job.assignment_conflict
+    && job.assignment_count > 0 && job.pair_count === job.assignment_count
+    && job.legacy_review_state !== "unverified";
+}
+
 export function tripNeedsAttention(job: DispatchJob, report: TripReport | undefined, now: number) {
-  return isOpenTrip(job) && (job.conflicts || !job.fully_staffed || !!report || tripOverdue(job, now));
+  return isOpenTrip(job) && (job.conflicts || !!job.assignment_conflict
+    || (!job.fully_staffed && !hasReviewedShortfall(job)) || !!report || tripOverdue(job, now));
 }
 
 export function matchesDispatchFilter(job: DispatchJob, filter: string) {

@@ -83,20 +83,16 @@ test("independent PostgreSQL sessions serialize booking references, capacity, re
       assert.fail("The independent session did not wait on the expected PostgreSQL lock: " + event);
     }
 
-    const retired = await create("REFDEL1", "2035-01-01T04:00+08", "2035-01-01T05:00+08");
-    const replacement = await create("REFNEW2", "2035-01-01T04:00+08", "2035-01-01T05:00+08");
-    const { rows: [{ reference }] } = await first.query("select reference from public.bookings where id=$1", [retired.id]);
-    const claimReference = () => second.query("select public.admin_edit_booking_reference($1,$2,$3)",
-      [replacement.id, replacement.version, reference]);
-    await assert.rejects(claimReference(), { code: "BR002" });
+    const left = await create("NUM111", "2038-04-01T10:00+08", "2038-04-02T10:00+08");
+    const right = await create("NUM222", "2038-04-01T10:00+08", "2038-04-02T10:00+08");
+    const editNumber = (client, b) => client.query(
+      "select public.admin_edit_booking_reference($1,$2,'294')", [b.id,b.version]);
     await first.query("begin");
-    await first.query("select public.admin_delete_booking($1,$2,$3)", [retired.id, retired.version, reference]);
-    const reclaim = claimReference().then(() => null, error => error);
-    await expectLockWait("transactionid");
+    await editNumber(first,left);
+    const collision = editNumber(second,right).then(()=>null,e=>e);
+    await expectLockWait();
     await first.query("commit");
-    assert.equal(await reclaim, null);
-    assert.deepEqual((await owner.query("select id from public.bookings where reference=$1", [reference])).rows,
-      [{ id: replacement.id }]);
+    assert.equal((await collision)?.code, "BR002");
 
     const promotion = (session, name, start, end) => session.query(
       "select public.admin_save_scheduled_parking_rate(null,$1,'uncovered','7',$2,$3,true,false)",
@@ -131,6 +127,19 @@ test("independent PostgreSQL sessions serialize booking references, capacity, re
     await first.query("commit");
     assert.equal((await reduction)?.code, "PK002");
     assert.equal((await first.query("select count(*)::int as count from public.bookings where status = 'confirmed'")).rows[0].count, 2);
+
+    const original = await create("UND100", "2035-04-12T08:00+08", "2035-04-13T08:00+08");
+    const replacement = await create("UND200", "2035-04-12T08:00+08", "2035-04-13T08:00+08");
+    await confirm(first, original);
+    await first.query("select public.admin_perform_booking_action(id,updated_at,'cancel',null,'Test') from public.bookings where id=$1", [original.id]);
+    const { rows: [{ token }] } = await first.query("select public.admin_booking_undo_options($1)->0->>'token' token", [original.id]);
+    await first.query("begin");
+    await confirm(first, replacement);
+    const racingUndo = second.query("select public.admin_undo_booking_action($1)", [token]).then(() => null, error => error);
+    await expectLockWait();
+    await first.query("commit");
+    assert.equal((await racingUndo)?.code, "AV001");
+    assert.equal((await first.query("select status from public.bookings where id=$1", [original.id])).rows[0].status, "cancelled");
 
     const entries = ["00000000-0000-4000-8000-000000000101", "00000000-0000-4000-8000-000000000102", "00000000-0000-4000-8000-000000000103"];
     const record = (id, kind, amount) => first.query(

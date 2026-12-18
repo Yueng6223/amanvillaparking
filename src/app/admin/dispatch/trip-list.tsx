@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Badge, Card } from "@/components/ui";
-import { isOpenTrip, tripOverdue, type TripReport } from "@/lib/dispatch/board";
+import { hasReviewedShortfall, isOpenTrip, tripOverdue, type TripReport } from "@/lib/dispatch/board";
 import type { DispatchJob } from "@/lib/dispatch/model";
 import { resourceIssues } from "@/lib/resources/model";
 
@@ -26,7 +26,8 @@ export function TripList({ jobs, reports, now, jobHref, empty }: {
       {jobs.map(job => {
         const report = reports.get(job.id);
         const delayed = tripOverdue(job, now) || report?.kind === "delay";
-        const assign = job.editable && isOpenTrip(job) && (!job.fully_staffed || job.conflicts);
+        const reviewed = hasReviewedShortfall(job);
+        const assign = job.editable && isOpenTrip(job) && !reviewed && (!job.fully_staffed || job.conflicts);
         const issues = job.past ? [] : [...new Set([job.assignment_conflict, report?.description].filter(Boolean))];
         const pickup = job.scheduled_pickup_at ?? job.requested_pickup_at;
         return <li key={job.id} id={"trip-" + job.id} className="grid min-w-0 scroll-mt-6 gap-2 px-4 py-3 sm:grid-cols-[8rem_minmax(0,1fr)_auto] sm:items-start sm:gap-4">
@@ -44,6 +45,7 @@ export function TripList({ jobs, reports, now, jobHref, empty }: {
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-700">
               {job.reference && <span>{job.reference}</span>}
               {job.confirmed_vehicle_count != null && <span>{job.confirmed_vehicle_count} {job.confirmed_vehicle_count === 1 ? "vehicle" : "vehicles"} confirmed</span>}
+              {reviewed && <span>{job.assignment_count} {job.assignment_count === 1 ? "vehicle" : "vehicles"} assigned · Reviewed</span>}
               <span>{job.passengers ?? "Unknown"} passengers · {job.suitcases ?? "Unknown"} large suitcases · {job.small_suitcases ?? "Unknown"} small suitcases</span>
               <StaffingBadge job={job} />
               {delayed && <Badge tone="red">Delayed</Badge>}

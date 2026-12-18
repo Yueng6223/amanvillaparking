@@ -13,7 +13,7 @@ async function PricingSettings() {
   const client = await requirePageRole("admin");
   const [rateResult, tiersResult, scheduleResult] = await Promise.all([
     client.from("booking_rates").select("covered,uncovered").maybeSingle(),
-    client.from("long_stay_discounts").select("id,min_days,max_days,percentage,active,validity_type,start_date,end_date").order("min_days").order("id"),
+    client.from("long_stay_discounts").select("id,min_days,max_days,percentage,discount_mode,active,validity_type,start_date,end_date").order("min_days").order("id"),
     client.from("scheduled_parking_rates").select("id,name,parking_type,daily_rate,start_date,end_date,is_active").order("start_date").order("name"),
   ]);
   if (rateResult.error || tiersResult.error || scheduleResult.error) return <p role="alert">Pricing settings could not be loaded.</p>;

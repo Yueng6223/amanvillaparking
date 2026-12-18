@@ -41,6 +41,7 @@ export async function saveDispatch(id: string, version: string, form: FormData):
     p_pairs: vehicles.map((vehicle_id, index) => ({
       driver_id: drivers[index] || null, vehicle_id, ...(profiles[index] ? { profile_id: profiles[index] } : {}),
     })),
+    p_accept_fewer: formText(form, "acceptFewer") === "on",
     p_override: formText(form, "override") === "on" ? reason : null,
   });
   if (error) {

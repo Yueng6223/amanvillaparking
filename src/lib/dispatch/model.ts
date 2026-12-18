@@ -22,6 +22,7 @@ export type DispatchJob = {
   passengers: number | null; suitcases: number | null; seats: number; luggage: number; pair_count: number; assignment_count: number;
   small_suitcases?: number | null; small_luggage?: number;
   legacy_review_state?: "unverified" | "historical" | "verified" | null;
+  shortfall_reviewed?: boolean;
   fully_staffed: boolean; conflicts: boolean; assignment_conflict: string | null; editable: boolean; pairs: DispatchPair[];
   past?: boolean;
   dispatch_start?: string | null;

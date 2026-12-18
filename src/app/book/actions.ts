@@ -101,7 +101,7 @@ export async function submitBooking(form: FormData, reviewedQuote: BookingQuote)
       return { ok: false, error: "unavailable" } as const;
     }
     const language = form.get("language") === "ms" ? "ms" : "en";
-    (await cookies()).set(receiptCookie, language + ":" + data.reference, {
+    (await cookies()).set(receiptCookie, language, {
       ...authCookieOptions, path: confirmationPath, maxAge: 900,
     });
   } catch {
