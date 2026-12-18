@@ -57,7 +57,7 @@ function tripCells(doc: PDFKit.PDFDocument, trip: DispatchJob) {
   const pickupDate = pickup ? shortDate.format(new Date(pickup)) : "-";
   const endDate = end && (!pickup || malaysiaDate(new Date(pickup)) !== malaysiaDate(new Date(end))) ? `${shortDate.format(new Date(end))}\n` : "";
   const cells = [
-    trip.reference ?? "-", pickupDate, pickup ? clock.format(new Date(pickup)) + (trip.scheduled_pickup_at ? "" : "\nRequested") : "-",
+    (trip.reference ?? "-") + (trip.shortfall_reviewed ? "\nUnderstaffed" : ""), pickupDate, pickup ? clock.format(new Date(pickup)) + (trip.scheduled_pickup_at ? "" : "\nRequested") : "-",
     end ? endDate + clock.format(new Date(end)) : "-", `${trip.kind === "departure" ? "Departure" : "Return"}${trip.flight ? `\n${trip.flight}` : ""}`,
     trip.pickup_location, trip.destination, trip.customer ?? "-", String(trip.passengers ?? "Unknown"),
     String(trip.suitcases ?? "Unknown"), String(trip.small_suitcases ?? "Unknown"),

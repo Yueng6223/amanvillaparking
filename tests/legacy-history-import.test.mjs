@@ -73,7 +73,9 @@ test("admin preview and apply calculate and protect historical booking records",
   `);
   const migrations = new URL("../supabase/migrations/", import.meta.url);
   const referenceMigration = "202612060042_legacy_import_booking_references.sql";
-  for (const file of (await readdir(migrations)).filter(name => name.endsWith(".sql") && name !== referenceMigration).sort()) {
+  // Reproduce the pre-repair state before applying the reference fix and all later migrations in order.
+  const files = (await readdir(migrations)).filter(name => name.endsWith(".sql")).sort();
+  for (const file of files.filter(name => name < referenceMigration)) {
     await db.exec(await readFile(new URL(file, migrations), "utf8"));
   }
   const rows = async (sql, args) => (await db.query(sql, args)).rows;
@@ -175,7 +177,9 @@ test("admin preview and apply calculate and protect historical booking records",
   await db.exec("set role authenticated");
   await one("select public.admin_edit_booking_reference($1,$2,'999')",[manual.id,manual.updated_at]);
   await db.exec("reset role");
-  await db.exec(await readFile(new URL(referenceMigration, migrations),"utf8"));
+  for (const file of files.filter(name => name >= referenceMigration)) {
+    await db.exec(await readFile(new URL(file, migrations), "utf8"));
+  }
   const repaired = await one("select id,reference from public.bookings where legacy_booking_id='AVP-0451'");
   assert.deepEqual(repaired,{id:earlier.id,reference:"AVP-000451"});
   assert.equal((await one("select booking_id from booking_private.booking_reference_claims where reference=$1",[earlier.reference])).booking_id,earlier.id);

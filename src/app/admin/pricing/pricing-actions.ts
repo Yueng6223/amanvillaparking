@@ -59,6 +59,10 @@ export async function saveDiscount(id: string | null, form: FormData) {
   const min = formText(form, "min");
   const max = formText(form, "max");
   const saving = !deleting && !toggling;
+  const mode = formText(form, "mode") || "percentage";
+  if (saving && (mode !== "percentage" && mode !== "free_every_10" || mode === "free_every_10" && min !== "10")) {
+    return { ok: false, message: "Every tenth day free requires a 10-day minimum." };
+  }
   if (saving && (!/^\d{1,9}$/.test(min) || (max !== "" && !/^\d{1,9}$/.test(max)))) {
     return { ok: false, message: "Enter valid whole-day limits." };
   }
@@ -67,7 +71,7 @@ export async function saveDiscount(id: string | null, form: FormData) {
   if (saving && validity === "date_range" && !dates) return { ok: false, message: "Enter a valid discount date range." };
   const { error } = await client.rpc("admin_save_long_stay_discount", {
     p_id: id, p_min: saving ? Number(min) : null, p_max: saving && max ? Number(max) : null,
-    p_percentage: formText(form, "percentage"), p_active: formText(form, "active") === "on", p_delete: deleting,
+    p_mode: mode, p_percentage: mode === "free_every_10" ? "0" : formText(form, "percentage"), p_active: formText(form, "active") === "on", p_delete: deleting,
     p_validity: validity, p_start: dates?.start ?? null, p_end: dates?.end ?? null, p_command: toggling ? command : "save",
   });
   if (error?.code === "PR003") return { ok: false, message: "This discount has been used. Disable it to retain its history." };

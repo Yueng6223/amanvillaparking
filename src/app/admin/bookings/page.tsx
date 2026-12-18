@@ -1,11 +1,12 @@
 ﻿import Link from "next/link";
+import { UndoBookingAction } from "./record-actions";
 import { Badge, Card, PageHeader, Table } from "@/components/ui";
 import type { Metadata } from "next";
 import { ArrowDown, ArrowDownUp, ArrowUp } from "lucide-react";
 import { Suspense } from "react";
 import { requirePageRole } from "@/lib/auth/authorize";
 import { listFilters } from "@/lib/admin-bookings/input";
-import { basePath, displayDate, parkingLabels, paymentLabels, sortLabels, staffingLabels, statusLabels, type BookingRow } from "@/lib/admin-bookings/model";
+import { basePath, displayDate, parkingLabels, paymentLabels, sortLabels, staffingLabels, statusLabels, type BookingRow, type UndoOption } from "@/lib/admin-bookings/model";
 
 export const metadata: Metadata = { title: "Manage Bookings | AmanVilla Parking" };
 
@@ -38,7 +39,8 @@ function pageLink(query: Query, page: number) {
 
 async function BookingResults({ searchParams }: { searchParams: Promise<Query> }) {
   const client = await requirePageRole("admin");
-  const query = await searchParams;
+  const [query, undo] = await Promise.all([searchParams, client.rpc("admin_booking_undo_options", { p_id: null })]);
+  const deleted = (undo.data ?? []) as UndoOption[];
   const filters = listFilters(query);
   const reversed = filters.p_from && filters.p_to && filters.p_from > filters.p_to;
   const legacy = typeof query.legacy === "string" && Object.hasOwn(legacyFilters, query.legacy) ? query.legacy : null;
@@ -68,6 +70,15 @@ async function BookingResults({ searchParams }: { searchParams: Promise<Query> }
   return (
     <>
       {query.deleted === "1" && <p role="status" className="mb-4 rounded-lg border border-teal-200 bg-teal-50 p-3 text-sm text-teal-900">Booking deleted.</p>}
+      {undo.error && <p role="status">Deleted bookings could not be loaded.</p>}
+      {deleted.length > 0 && <details open={query.deleted === "1"} className="mb-4 rounded-xl border border-slate-200 bg-white p-4">
+        <summary className="cursor-pointer text-sm font-semibold">Bookings you deleted ({deleted.length})</summary>
+        <ul className="mt-2 max-h-72 divide-y divide-slate-100 overflow-auto">{deleted.map(option =>
+          <li key={option.token} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+            <span>{option.reference} · {displayDate(option.performed_at)} MYT</span>
+            <UndoBookingAction option={option} />
+          </li>)}</ul>
+      </details>}
       <Card className="mb-5 p-4 sm:p-5">
         <form action={basePath} method="GET" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <label className="text-sm font-medium sm:col-span-2">Search
@@ -105,7 +116,9 @@ async function BookingResults({ searchParams }: { searchParams: Promise<Query> }
                 <div key="customer"><p>{booking.customer_name ?? "Unknown customer"}</p><p className="text-xs text-slate-500">{booking.customer_phone}</p></div>,
                 displayDate(booking.parking_start_at), displayDate(booking.parking_end_at),
                 <div key="spaces">{booking.spaces} {booking.parking_type && <p className="text-xs text-slate-500">{parkingLabels[booking.parking_type]}</p>}</div>,
-                paymentLabels[booking.payment_status],
+                <Badge key="payment" tone={booking.payment_status === "paid" ? "teal" : booking.payment_status === "refunded" ? "slate" : "red"}>
+                  {paymentLabels[booking.payment_status]}
+                </Badge>,
                 <Badge key="status" tone={booking.status === "confirmed" ? "teal" : booking.status === "pending_confirmation" ? "amber" : "slate"}>
                   {statusLabels[booking.status]}
                 </Badge>,

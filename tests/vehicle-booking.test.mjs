@@ -103,6 +103,7 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   await confirmWithReview(first);
   await assert.rejects(estimate(at("03")), { code: "PR006" });
   await assert.rejects(confirm(second), { code: "PR006" });
+  await assert.rejects(reviewConfirmation(second, { departure: 1, reviewShortfall: true }), { code: "PR006" });
   const [{ detail }] = await rows("select public.admin_booking_detail($1) as detail", [first.id]);
   assert.equal(detail.booking.status, "confirmed");
   assert.equal(detail.staffing, "unassigned");
@@ -124,6 +125,16 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   await db.exec("reset role");
   await rows("update public.bookings set status='pending_confirmation' where id=$1", [second.id]);
   await role("authenticated");
+  // Undo must reacquire the original assignment with its precise capacity profile.
+  for (const op of ["cancel", "delete"]) {
+    await rows("select public.admin_perform_booking_action(id,updated_at,$2,null,'Test',null,null,reference) from public.bookings where id=$1",
+      [first.id, op]);
+    const [{ token }] = await rows("select public.admin_booking_undo_options($1)->0->>'token' as token",
+      [op === "delete" ? null : first.id]);
+    await rows("select public.admin_undo_booking_action($1)", [token]);
+    assert.equal((await rows("select status from public.bookings where id=$1", [first.id]))[0].status, "confirmed");
+    assert.equal((await rows("select capacity_profile_id from public.shuttle_assignments where job_id=$1 and released_at is null", [job.id]))[0].capacity_profile_id, extended);
+  }
   const [{ job: assigned }] = await rows("select public.admin_dispatch_job($1) as job", [job.id]);
   assert.equal(assigned.vehicle_plan[0].profile, "Extended seating");
   assert.equal(assigned.fully_staffed, false);
@@ -154,6 +165,14 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   await rows("select public.admin_save_resource_block('vehicle',$1,null,$2,$3,'Unavailable',false)", [fleet.N, start("06"), end("06")]);
   assert.equal((await estimate(at("06"))).charge, "60.00");
   await assert.rejects(confirm(changed), { code: "PR006" });
+  const reduced = { departure: 1, reviewShortfall: true };
+  const shortage = await reviewConfirmation(changed, reduced);
+  assert.deepEqual(shortage.capacityReview, { departure: 2 });
+  assert.equal(shortage.departureShuttle.quotedVehicles, 1);
+  assert.equal(shortage.departureShuttle.requiredVehicles, 2);
+  assert.equal(shortage.departure, "30.00");
+  await assert.rejects(confirm(changed, shortage), { code: "PR006" });
+  await assert.rejects(confirm(changed, { ...shortage, capacityReview: {} }, reduced), { code: "PR002" });
   const amendment = await reviewConfirmation(changed, { departure: 2 });
   assert.equal(amendment.departure, "60.00");
   await confirm(changed, amendment, { departure: 2 });
@@ -183,6 +202,14 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   const selectedQuote = await reviewConfirmation(separateBooking, selectedCounts);
   assert.equal(selectedQuote.total, "100.00");
   await assert.rejects(confirm(separateBooking, selectedQuote, { departure: 1, return: 1 }), { code: "PR002" });
+  await rows("select public.admin_perform_booking_action($1,$2,'confirm',null,null,$3,$4)",
+    [separateBooking.id, separateBooking.updated_at, JSON.stringify(selectedQuote), JSON.stringify(selectedCounts)]);
+  await rows("select public.admin_undo_booking_action((public.admin_booking_undo_options($1)->0->>'token')::uuid)", [separateBooking.id]);
+  const [{ detail: reverted }] = await rows("select public.admin_booking_detail($1) as detail", [separateBooking.id]);
+  assert.equal(reverted.booking.status, "pending_confirmation");
+  assert.equal(reverted.booking.total_amount_myr, pending.booking.total_amount_myr);
+  assert.deepEqual(reverted.jobs.map(j => j.confirmed_vehicle_count), pending.jobs.map(j => j.confirmed_vehicle_count));
+  separateBooking.updated_at = reverted.booking.updated_at;
   await confirm(separateBooking, selectedQuote, selectedCounts);
   const [{ job: dispatchPlan }] = await rows("select public.admin_dispatch_job($1) as job", [dispatched.id]);
   assert.equal(dispatchPlan.confirmed_vehicle_count, 2);
@@ -192,6 +219,19 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   const [{ job: partiallyStaffed }] = await rows("select public.admin_dispatch_job_core($1) as job", [dispatched.id]);
   assert.equal(partiallyStaffed.assignment_count, 1);
   assert.equal(partiallyStaffed.fully_staffed, false);
+
+  // Finished jobs can retain their original assignment after the driver ends a trip.
+  await db.exec("reset role");
+  await rows("update public.shuttle_jobs set status='completed' where id=$1", [dispatched.id]);
+  await role("authenticated");
+  for (const operation of ["cancel", "delete"]) {
+    await rows("select public.admin_perform_booking_action(id,updated_at,$2,null,'Test',null,null,reference) from public.bookings where id=$1",
+      [separateBooking.id, operation]);
+    await rows("select public.admin_undo_booking_action((public.admin_booking_undo_options($1)->0->>'token')::uuid)",
+      [operation === "delete" ? null : separateBooking.id]);
+    const restored = await rows("select j.status, a.driver_id from public.shuttle_jobs j join public.shuttle_assignments a on j.id=a.job_id where j.id=$1 and a.released_at is null", [dispatched.id]);
+    assert.deepEqual(restored, [{ status: "completed", driver_id: driver }]);
+  }
 
   const groupLater = { ...group, pickup: at("09") };
   const amendable = await submit("09", 7, groupLater);
@@ -216,6 +256,76 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   assert.equal(amended.jobs[0].transfer_preference, "airport_dropoff_first");
   assert.equal(amended.jobs[0].requested_passengers, 1);
   assert.equal(amended.booking.status, "confirmed");
+
+  // An admin can reduce the confirmed fare, then keep a single suitable
+  // vehicle when the party grows from four passengers to five.
+  const latest = async () => (await rows("select public.admin_booking_detail($1) as d", [amendable.id]))[0].d;
+  const revise = (detail, data) => rows("select public.preview_admin_booking_revision($1,$2,$3) as quote",
+    [amendable.id, detail.booking.updated_at, JSON.stringify(data)]).then(r => r[0].quote);
+  const persist = (detail, data) => rows("select public.admin_save_booking($1,$2,$3)",
+    [amendable.id, detail.booking.updated_at, JSON.stringify(data)]);
+  const four = { ...edit, departure: { ...edit.departure, version: amended.jobs[0].updated_at,
+    passengers: 4, suitcases: 2, vehicleCount: 1, transferPreference: "together" } };
+  for (const vehicleCount of [0, -1, 1.5, "1", null, 101]) {
+    await assert.rejects(revise(amended, { ...four, departure: { ...four.departure, vehicleCount } }), { code: "VC001" });
+  }
+  const fourQuote = await revise(amended, four);
+  assert.equal(fourQuote.departure, "30.00");
+  assert.equal(fourQuote.departureShuttle.quotedVehicles, 1);
+  await assert.rejects(persist(amended, { ...four, reviewedQuote: revision }), { code: "PR002" });
+  assert.equal((await latest()).jobs[0].confirmed_vehicle_count, 2);
+  await persist(amended, { ...four, reviewedQuote: fourQuote });
+  const oneCar = await latest();
+  assert.equal(oneCar.jobs[0].confirmed_vehicle_count, 1);
+  assert.equal(Number(oneCar.booking.total_amount_myr), Number(fourQuote.total));
+  const five = { ...four, departure: { ...four.departure, passengers: 5, version: oneCar.jobs[0].updated_at } };
+  await assert.rejects(revise(oneCar, { ...five, departure: { ...five.departure, passengers: 7 } }), { code: "PR006" });
+  await assert.rejects(revise(oneCar, four), { code: "AV005" });
+  const largerGroup = { ...five, departure: { ...five.departure, passengers: 7 }, reviewShortfall: true };
+  const reviewedShortfall = await revise(oneCar, largerGroup);
+  assert.deepEqual(reviewedShortfall.capacityReview, { departure: 2 });
+  assert.equal(reviewedShortfall.departure, "30.00");
+  await assert.rejects(persist(oneCar, { ...largerGroup, reviewShortfall: false, reviewedQuote: reviewedShortfall }), { code: "PR006" });
+  const fiveQuote = await revise(oneCar, five);
+  assert.equal(fiveQuote.departure, "30.00");
+  assert.equal(fiveQuote.departureShuttle.passengers, 5);
+  await persist(oneCar, { ...five, reviewedQuote: fiveQuote });
+  const grown = await latest();
+  const [{ d: updatedDispatch }] = await rows("select public.admin_dispatch_job($1) d", [grown.jobs[0].id]);
+  assert.equal(updatedDispatch.confirmed_vehicle_count, 1);
+  assert.equal(updatedDispatch.vehicle_plan.length, 1);
+  assert.equal(grown.jobs[0].requested_passengers, 5);
+  const both = { ...five, departure: { ...five.departure, version: grown.jobs[0].updated_at },
+    return: { enabled: true, requested: "2049-02-09T15:00:00+08:00", origin: "KLIA T1",
+      destination: "AmanVilla Parking", passengers: 4, suitcases: 0, vehicleCount: 2, transferPreference: "together" } };
+  const bothQuote = await revise(grown, both);
+  assert.deepEqual([bothQuote.departure, bothQuote.returning], ["30.00", "60.00"]);
+  await persist(grown, { ...both, reviewedQuote: bothQuote });
+  const roundTrip = await latest();
+  const less = { ...both, departure: { ...both.departure, version: roundTrip.jobs[0].updated_at },
+    return: { ...both.return, version: roundTrip.jobs[1].updated_at, vehicleCount: 1 } };
+  const lessQuote = await revise(roundTrip, less);
+  assert.deepEqual([lessQuote.departure, lessQuote.returning], ["30.00", "30.00"]);
+  await persist(roundTrip, { ...less, reviewedQuote: lessQuote });
+  assert.deepEqual((await latest()).jobs.map(j => j.confirmed_vehicle_count), [1, 1]);
+
+  const reducedTrip = await submit("14", 14, { ...group, pickup: at("14") },
+    { ...togetherReturn, pickup: "2049-02-14T15:00:00+08:00" });
+  const reducedCounts = { departure: 1, return: 1, reviewShortfall: true };
+  const reviewed = await reviewConfirmation(reducedTrip, reducedCounts);
+  assert.deepEqual(reviewed.capacityReview, { departure: 2, return: 2 });
+  assert.equal(reviewed.total, "70.00");
+  await rows("select public.admin_perform_booking_action($1,$2,'confirm',null,null,$3,$4)",
+    [reducedTrip.id, reducedTrip.updated_at, JSON.stringify(reviewed), JSON.stringify(reducedCounts)]);
+  const [{ d: exception }] = await rows("select public.admin_booking_detail($1) d", [reducedTrip.id]);
+  assert.deepEqual(exception.jobs.map(j => [j.confirmed_vehicle_count, j.requested_passengers]), [[1,6],[1,6]]);
+  assert.equal(exception.staffing, "unassigned");
+  const [{ q: pendingTrips }] = await rows("select public.admin_dispatch_staffing_queue(1) q");
+  for (const leg of exception.jobs) {
+    assert.ok(pendingTrips.jobs.some(job => job.id === leg.id && job.assignment_count === 0 && !job.shortfall_reviewed));
+  }
+  await rows("select public.admin_undo_booking_action((public.admin_booking_undo_options($1)->0->>'token')::uuid)", [reducedTrip.id]);
+  assert.equal((await rows("select status from public.bookings where id=$1",[reducedTrip.id]))[0].status,"pending_confirmation");
 
   const erl = await route("AmanVilla Parking", "ERL Salak Tinggi");
   await rows("update public.shuttle_routes set estimated_duration_minutes=15, buffer_minutes=5 where id=$1", [erl]);

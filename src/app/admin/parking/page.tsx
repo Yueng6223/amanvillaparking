@@ -8,6 +8,7 @@ import { basePath as bookingPath, displayDate, parkingLabels } from "@/lib/admin
 import { calendarOccupancyTone, dayLabel, highOccupancy, malaysiaDate, monthGridOffset, monthLabel, parkingSelection, shiftMonth } from "@/lib/parking/calendar";
 import type { DaySummary, Overview, Reservation, Segment } from "@/lib/parking/model";
 import { CalendarControls } from "./calendar-controls";
+import { ParkingRecords } from "./parking-records";
 import { CapacityForm } from "./capacity-form";
 
 export const metadata: Metadata = { title: "Parking Availability | AmanVilla Parking" };
@@ -66,6 +67,10 @@ function dateLink(month: string, day?: string) {
   return parkingPath + "?" + params.toString();
 }
 
+function fewestAvailable(summary: DaySummary) {
+  return summary.fully_configured ? Math.max(0, summary.minimum_available) : "—";
+}
+
 function MonthlyCalendar({ overview, month, day, controls, movements }: {
   overview: Overview; month: string; day: string; controls: ReactNode; movements: Map<string, Movements> | null;
 }) {
@@ -85,27 +90,31 @@ function MonthlyCalendar({ overview, month, day, controls, movements }: {
           const peak = configured.length ? Math.max(...configured.map(item => item.peak_percent)) : null;
           const tone = calendarOccupancyTone(peak);
           const label = summary.map(item => parkingLabels[item.parking_type] + " "
-            + (item.fully_configured ? item.peak_percent + "% at peak" : "capacity partially unavailable")).join(", ");
+            + (item.fully_configured ? item.peak_percent + "% at peak, minimum available " + fewestAvailable(item)
+              : "capacity partially unavailable")).join(", ");
           const movement = movements?.get(date) ?? { checkIns: 0, checkOuts: 0 };
           return (
             <Link key={date} href={dateLink(month, date) + "#selected-day"} prefetch={false} aria-current={date === day ? "date" : undefined}
               aria-label={dayLabel(date) + (label ? ", " + label : "") + (movements
                 ? ", " + movement.checkIns + " scheduled check-ins, " + movement.checkOuts + " scheduled check-outs"
                 : ", check-in and check-out counts unavailable")}
-              className={"min-h-16 rounded-lg border p-1 text-xs sm:min-h-20 sm:p-2 "
+              className={"@container min-h-16 rounded-lg border px-0.5 py-1 text-xs sm:min-h-20 sm:p-2 "
                 + tones[tone]
                 + (date === day ? " ring-2 ring-teal-700" : "")}>
               <span className="block font-semibold">{Number(date.slice(-2))}</span>
-              <div className="mt-1 grid grid-cols-[minmax(0,1fr)_auto] gap-x-1 text-[9px] leading-tight tabular-nums sm:text-xs" aria-hidden="true">
+              <div className="mt-1 grid gap-1 text-[10px] leading-tight tabular-nums @min-[110px]:text-xs @min-[144px]:grid-cols-[1fr_auto] @min-[144px]:gap-x-3" aria-hidden="true">
                 <div className="space-y-1">
-                  {summary.map(item => <span key={item.parking_type} className="flex flex-col sm:flex-row sm:gap-1">
+                  {summary.map(item => <span key={item.parking_type} className="grid grid-cols-[auto_1fr] items-baseline gap-x-0.5 @min-[90px]:grid-cols-[auto_1fr_auto] @min-[90px]:gap-x-1">
                     <span>{item.parking_type === "covered" ? "C" : "U"}</span>
-                    <span>{item.fully_configured ? item.peak_percent + "%" : "—"}</span>
+                    <span className="col-span-2 row-start-2 text-slate-600 @min-[90px]:col-span-1 @min-[90px]:row-start-auto">
+                      {item.fully_configured ? item.peak_percent + "%" : "—"}
+                    </span>
+                    <strong className="text-right">{fewestAvailable(item)}<span className="hidden @min-[58px]:inline"> left</span></strong>
                   </span>)}
                 </div>
-                <div className="space-y-1 text-right font-medium">
-                  <span className="flex flex-col sm:flex-row sm:justify-end sm:gap-1"><span>↑</span><span>{movements ? movement.checkIns : "—"}</span></span>
-                  <span className="flex flex-col sm:flex-row sm:justify-end sm:gap-1"><span>↓</span><span>{movements ? movement.checkOuts : "—"}</span></span>
+                <div className="flex flex-wrap justify-between gap-x-1 text-right font-medium @min-[144px]:flex-col @min-[144px]:gap-y-1">
+                  <span>↑ {movements ? movement.checkIns : "—"}</span>
+                  <span>↓ {movements ? movement.checkOuts : "—"}</span>
                 </div>
               </div>
             </Link>
@@ -113,7 +122,8 @@ function MonthlyCalendar({ overview, month, day, controls, movements }: {
         })}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
-        <span>Peak occupancy (C Covered, U Uncovered)</span>
+        <span>C Covered · U Uncovered</span>
+        <span>% Peak occupancy · <strong>Fewest spaces left</strong> during the day</span>
         <span>↑ Scheduled check-ins · ↓ Scheduled check-outs</span>
         {legend.map(item => <span key={item.tone} className="inline-flex items-center gap-1">
           <span aria-hidden="true" className={"size-3 rounded-sm border " + tones[item.tone]} />{item.name}
@@ -136,7 +146,7 @@ function OccupancyCard({ summary, current }: { summary: DaySummary; current?: Se
       <dl className="grid grid-cols-2 gap-3 text-sm">
         <div><dt className="text-slate-600">Peak occupied</dt><dd className="text-lg font-semibold tabular-nums">{summary.peak_occupied}</dd></div>
         <div><dt className="text-slate-600">Peak utilization</dt><dd className="text-lg font-semibold tabular-nums">{summary.fully_configured ? summary.peak_percent + "%" : "—"}</dd></div>
-        <div><dt className="text-slate-600">Fewest available</dt><dd className="font-semibold tabular-nums">{summary.fully_configured ? Math.max(0, summary.minimum_available) : "—"}</dd></div>
+        <div><dt className="text-slate-600">Fewest available</dt><dd className="font-semibold tabular-nums">{fewestAvailable(summary)}</dd></div>
         <div><dt className="text-slate-600">Capacity of the day</dt><dd className="font-semibold tabular-nums">{capacity ?? "—"}</dd></div>
       </dl>
       {!summary.fully_configured && <p className="text-sm text-amber-950">Capacity is missing for part or all of this day.</p>}
@@ -148,25 +158,17 @@ function OccupancyCard({ summary, current }: { summary: DaySummary; current?: Se
   );
 }
 
-function BookingList({ title, bookings, plates, collapsible = false }: {
-  title: string; bookings: Reservation[]; plates?: Map<string, string>; collapsible?: boolean;
-}) {
-  const label = <>{title} <span className="text-sm font-normal text-slate-500">({bookings.length})</span></>;
-  const content = bookings.length === 0 ? <p className="text-sm text-slate-600">No confirmed bookings in this list.</p> : (
-    <Table headers={["Booking", "Customer", ...(plates ? ["Number Plate"] : []), "Parking", "Spaces", "Check-in", "Check-out"]} rows={bookings.map(booking => [
-      <Link key="booking" href={bookingPath + "/" + booking.id} className="font-semibold text-teal-800 underline">{booking.reference ?? "View booking"}</Link>,
-      booking.customer ?? "—", ...(plates ? [plates.get(booking.id) || "—"] : []), parkingLabels[booking.parking_type], booking.spaces,
-      displayDate(booking.parking_start_at), displayDate(booking.parking_end_at),
-    ])} />
-  );
+function BookingList({ title, bookings }: { title: string; bookings: Reservation[] }) {
   return (
     <Card className="p-4 sm:p-5">
-      {collapsible ? (
-        <details>
-          <summary className="cursor-pointer rounded font-semibold focus-visible:outline-2 focus-visible:outline-teal-700">{label}</summary>
-          <div className="mt-2">{content}</div>
-        </details>
-      ) : <><h3 className="mb-2 font-semibold">{label}</h3>{content}</>}
+      <h3 className="mb-2 font-semibold">{title} <span className="text-sm font-normal text-slate-500">({bookings.length})</span></h3>
+      {bookings.length === 0 ? <p className="text-sm text-slate-600">No confirmed bookings in this list.</p> : (
+        <Table headers={["Booking", "Customer", "Parking", "Spaces", "Check-in", "Check-out"]} rows={bookings.map(booking => [
+          <Link key="booking" href={bookingPath + "/" + booking.id} className="font-semibold text-teal-800 underline">{booking.reference ?? "View booking"}</Link>,
+          booking.customer ?? "—", parkingLabels[booking.parking_type], booking.spaces,
+          displayDate(booking.parking_start_at), displayDate(booking.parking_end_at),
+        ])} />
+      )}
     </Card>
   );
 }
@@ -211,17 +213,6 @@ async function ParkingPageContent({ searchParams }: { searchParams: Promise<Quer
     return <><PageHeader title="Parking availability" description="Covered and uncovered parking · Malaysia time" /><p role="alert">Parking availability could not be loaded. Refresh to try again.</p></>;
   }
   const overview = data as Overview;
-  const occupying = overview.bookings.filter(booking => booking.occupying && booking.spaces > 0);
-  const batches = Array.from({ length: Math.ceil(occupying.length / 75) }, (_, index) =>
-    occupying.slice(index * 75, (index + 1) * 75).map(booking => booking.id));
-  const results = await Promise.all(batches.map(ids => client.from("bookings")
-    .select("id,booking_vehicles(registration_number)").in("id", ids)));
-  const plates = new Map<string, string>();
-  for (const result of results) {
-    for (const booking of result.data ?? []) {
-      plates.set(booking.id, booking.booking_vehicles.map(vehicle => vehicle.registration_number).sort().join(", "));
-    }
-  }
   const checkIns = overview.bookings.filter(booking => booking.checks_in);
   const checkOuts = overview.bookings.filter(booking => booking.checks_out)
     .sort((first, second) => Date.parse(first.parking_end_at) - Date.parse(second.parking_end_at));
@@ -244,8 +235,7 @@ async function ParkingPageContent({ searchParams }: { searchParams: Promise<Quer
                 segment.parking_type === summary.parking_type && Date.parse(segment.starts_at) <= now.getTime() && Date.parse(segment.ends_at) > now.getTime()) : undefined} />
             ))}
           </div>
-          {results.some(result => result.error) && <p role="alert" className="text-sm text-red-700">Some vehicle number plates could not be loaded.</p>}
-          <BookingList title="Confirmed reservations occupying spaces" bookings={occupying} plates={plates} collapsible />
+          <ParkingRecords day={day} query={query} />
           <BookingList title="Scheduled check-ins" bookings={checkIns} />
           <BookingList title="Scheduled check-outs" bookings={checkOuts} />
         </section>

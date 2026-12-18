@@ -549,6 +549,9 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     await save(initial, [pairA], "Portable luggage transfer agreed");
     const partial = await job(departure);
     assert.equal(partial.fully_staffed, false);
+    assert.equal(partial.shortfall_reviewed, true);
+    const needsStaff = async jobId => (await rows("select public.admin_dispatch_staffing_queue(1) as data"))[0].data.jobs.some(item => item.id === jobId);
+    assert.equal(await needsStaff(departure), false);
     assert.equal(partial.seats, 8);
     assert.equal(partial.luggage, 1);
     assert.equal(partial.requested_pickup_at, partial.scheduled_pickup_at);
@@ -563,6 +566,7 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     const staffed = await job(departure);
     assert.equal(staffed.pair_count, 2);
     assert.equal(staffed.fully_staffed, true);
+    assert.equal(staffed.shortfall_reviewed, false);
     assert.equal(staffed.seats, 10);
     assert.equal(staffed.luggage, 7);
     assert.deepEqual(staffed.pairs.map(row => row.driver_id).sort(), [id(12), relief].sort());
@@ -1188,9 +1192,10 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     await assign(returning.id, [vehicles[1]], "Wait for alternate transport");
     assert.equal((await detail()).jobs.find(job => job.id === returning.id).staffing, "partial");
     const [{ data: queue }] = await rows("select public.admin_dispatch_staffing_queue(1) as data");
-    const queued = queue.jobs.find(job => job.id === returning.id);
-    assert.equal(queued?.assignment_count, 1);
-    assert.equal(queued.fully_staffed, false);
+    assert.equal(queue.jobs.some(job => job.id === returning.id), false);
+    const reviewedTrip = async jobId => (await rows("select public.admin_dispatch_job($1) as data",[jobId]))[0].data;
+    assert.equal((await reviewedTrip(returning.id)).shortfall_reviewed, true);
+    assert.equal((await reviewedTrip(returning.id)).fully_staffed, false);
     await assign(returning.id, [vehicles[1], vehicles[2]]);
     assert.equal((await detail()).jobs.find(job => job.id === returning.id).staffing, "full");
     await assign(departure.id, [vehicles[0], vehicles[1]]);
@@ -1204,6 +1209,24 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
     assert.deepEqual(await rows("select status, total_amount_myr::text as total from public.bookings where id=$1", [bookingId]),
       [{ status: "confirmed", total: "127.10" }]);
 
+    // Two vehicles were confirmed. One can carry the departure load.
+    const fewer = (accept, driver = drivers[0]) => rows(`select public.admin_save_dispatch(id,updated_at,$2,null,$3)
+      from public.shuttle_jobs where id=$1`, [departure.id,JSON.stringify([{vehicle_id:vehicles[0],driver_id:driver}]),accept]);
+    await fewer(false);
+    assert.equal((await reviewedTrip(departure.id)).shortfall_reviewed,false);
+    await fewer(true);
+    const approvedShortfall = await reviewedTrip(departure.id);
+    assert.equal(approvedShortfall.shortfall_reviewed,true);
+    assert.equal(approvedShortfall.fully_staffed,false);
+    assert.equal(approvedShortfall.confirmed_vehicle_count,2);
+    assert.equal(approvedShortfall.assignment_count,1);
+    assert.equal((await rows("select public.admin_dispatch_staffing_queue(1) as data"))[0].data.jobs.some(j => j.id===departure.id),false);
+    assert.ok((await rows("select id from public.audit_logs where record_id=$1 and new_data->>'staffing_shortfall_accepted'='true'",[departure.id])).length);
+    await fewer(true,null);
+    assert.equal((await reviewedTrip(departure.id)).shortfall_reviewed,false);
+    assert.ok((await rows("select public.admin_dispatch_staffing_queue(1) as data"))[0].data.jobs.some(j => j.id===departure.id));
+    await assign(departure.id,[vehicles[0],vehicles[1]]);
+    assert.deepEqual(await snapshots(),priced);
     const active = await detail();
     const legs = Object.fromEntries(active.jobs.map(job => [job.job_type, {
       enabled: true, version: job.updated_at, requested: job.requested_pickup_at, origin: job.pickup_location, destination: job.destination,

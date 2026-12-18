@@ -9,6 +9,7 @@ export type ShuttleQuote = {
 };
 
 export type ParkingPriceGroup = {
+  freeDays?: number;
   startsAt: string; firstDate: string; lastDate: string; days: number;
   promotionId: string | null; promotion: string | null; promotionStart: string | null; promotionEnd: string | null;
   rate: string; subtotal: string; discountId: string | null; minDays: number | null; maxDays: number | null;
@@ -22,6 +23,7 @@ export type BookingQuote = {
   departureRouteId?: string | null; returnRouteId?: string | null;
   departureShuttle?: ShuttleQuote | null; returnShuttle?: ShuttleQuote | null;
   shuttlePricingPending?: boolean;
+  capacityReview?: Partial<Record<"departure" | "return", number>>;
   billingMethod?: "calendar_day" | "rounded_24_hour";
   pricingVersion?: 2;
   parkingStart?: string; parkingEnd?: string;

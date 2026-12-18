@@ -62,3 +62,9 @@ test("the confirmed count sets the minimum recommendation and draft size", () =>
   assert.deepEqual(draftPairs({ pairs: [], confirmed_vehicle_count: 2 }, { suggestedVehicles: vehicles.slice(0, 1) })
     .map(pair => pair.vehicleId), ["van", ""]);
 });
+
+test("reopening a reviewed shortfall keeps exactly the approved pairs", () => {
+  const job = { confirmed_vehicle_count: 2, pairs: [{ id: "assignment", driver_id: "driver", vehicle_id: "van" }] };
+  assert.equal(draftPairs(job).length, 2);
+  assert.equal(draftPairs({ ...job, shortfall_reviewed: true }).length, 1);
+});

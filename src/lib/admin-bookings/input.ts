@@ -42,19 +42,23 @@ export function formText(form: FormData, key: string) {
   return typeof input === "string" ? input.trim() : "";
 }
 
+function validVehicleCount(value: string) {
+  return /^([1-9][0-9]?|100)$/.test(value);
+}
+
 export function confirmationVehicleCounts(form: FormData) {
   const counts: Partial<Record<Direction, number>> = {};
   for (const direction of ["departure", "return"] as const) {
     const name = "vehicles." + direction;
     if (!form.has(name)) continue;
     const value = formText(form, name);
-    if (!/^([1-9][0-9]?|100)$/.test(value)) return null;
+    if (!validVehicleCount(value)) return null;
     counts[direction] = Number(value);
   }
   return counts;
 }
 
-function time(input: string) {
+export function time(input: string) {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(input) || !day(input.slice(0, 10))) return null;
   const normalized = input.length === 16 ? input + ":00" : input;
   const date = new Date(normalized + "+08:00");
@@ -70,6 +74,8 @@ function readJob(form: FormData, direction: Direction) {
   const requested = time(requestedRaw);
   const origin = get("origin");
   const destination = get("destination");
+  const vehicleCount = form.has(direction + ".vehicleCount") ? get("vehicleCount") : undefined;
+  if (vehicleCount !== undefined && !validVehicleCount(vehicleCount)) return null;
   const passengerInput = get("passengers");
   const suitcasesInput = get("suitcases");
   const smallInput = form.has(direction + ".smallSuitcases") ? get("smallSuitcases") : "0";
@@ -87,7 +93,8 @@ function readJob(form: FormData, direction: Direction) {
     || (rawPreference && !preference) || flight.length > 20 || notes.length > 1000) {
     return null;
   }
-  return { enabled: true, version, requested, origin, destination, passengers, suitcases, smallSuitcases: Number(smallInput),
+  return { enabled: true, version, requested, origin, destination,
+    ...(vehicleCount !== undefined ? { vehicleCount: Number(vehicleCount) } : {}), passengers, suitcases, smallSuitcases: Number(smallInput),
     flight: flight || null, notes: notes || null, ...(preference ? { transferPreference: preference } : {}) } as const;
 }
 
@@ -120,7 +127,7 @@ export function bookingInput(form: FormData, legacyPhone?: string | null) {
   }
   const departure = readJob(form, "departure");
   const returning = readJob(form, "return");
-  if (!departure || !returning) return { error: "Check the shuttle locations, times, and passenger and luggage counts." } as const;
+  if (!departure || !returning) return { error: "Check the shuttle locations, times, and vehicle, passenger and luggage counts." } as const;
   return { data: { type, start, end, name, phone: phones.phone, secondaryPhone: phones.secondaryPhone,
     email: email || null, vehicles, departure, return: returning } } as const;
 }
