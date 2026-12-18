@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { checkAccess } from "@/lib/auth/authorize";
 import { bookingInput, confirmationVehicleCounts, formText, isUuid, time, transitionInput } from "@/lib/admin-bookings/input";
 import { normalizeBookingPhone } from "@/lib/booking/phone.mjs";
-import { basePath } from "@/lib/admin-bookings/model";
+import { basePath, type Direction } from "@/lib/admin-bookings/model";
 import type { BookingQuote } from "@/lib/booking/pricing";
 
 export async function reviewLegacyBooking(id: string, kind: string, _previous: string, form: FormData) {
@@ -61,7 +61,7 @@ function mutationError(error: { code: string; message: string }) {
   if (error.code === "RT002") return "The selected shuttle route is fixed on this booking.";
   if (error.code === "AV005") return "This booking or shuttle was changed. Reload it and try again.";
   if (error.code === "BR001") return "Enter a valid booking number, such as AVP-000212.";
-  if (error.code === "BR002") return "That booking number has already been used. Choose another number.";
+  if (error.code === "BR002") return "That booking number belongs to another booking. Choose another number.";
   if (error.code === "BR003") return "Type the current booking number to confirm deletion.";
   console.error("Admin booking mutation failed", { code: error.code });
   return "The booking could not be saved. Try again.";
@@ -117,7 +117,9 @@ export async function saveBooking(id: string, version: string, _previous: string
   redirect(basePath + "/" + data);
 }
 
-export async function reviewVehicleConfirmation(id: string, version: string, form: FormData) {
+export async function reviewVehicleConfirmation(id: string, version: string, form: FormData): Promise<{
+  error?: string; quote?: BookingQuote | null; singleVehicleWarnings?: Direction[];
+}> {
   const { client, status } = await checkAccess("admin");
   if (status !== 200) return { error: "Active admin access is required." };
   if (!isUuid(id) || !version) return { error: "Invalid booking." };

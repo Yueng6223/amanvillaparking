@@ -1168,11 +1168,11 @@ test("PostgreSQL enforces staff authorization, assigned-job isolation, and custo
       [bookingId, JSON.stringify(counts)]))[0].quote;
     await assert.rejects(confirmQuote({ departure: 1 }), { code: "VC001" });
     await assert.rejects(confirmQuote({ departure: 1.5, return: 2 }), { code: "VC001" });
-    await assert.rejects(confirmQuote(), { code: "PR006" });
+    assert.deepEqual(await confirmQuote(), reviewed);
     const [pendingMaintenance] = await rows("select id from public.vehicle_unavailability where vehicle_id=$1 and cancelled_at is null", [vehicles[0]]);
     await rows("select public.admin_save_resource_block('vehicle',$1,$2,null,null,null,true)", [vehicles[0], pendingMaintenance.id]);
     assert.deepEqual(await confirmQuote(), reviewed);
-    await assert.rejects(confirmQuote({ departure: 1, return: 1 }), { code: "PR006" });
+    assert.equal((await confirmQuote({ departure: 1, return: 1 })).returnShuttle.requiredVehicles, 1);
     await assert.rejects(rows(`select public.admin_confirm_with_vehicle_quote($1,$2,null,'{"departure":1,"return":2}')`,
       [bookingId, version]), { code: "PR002" });
     const detail = async () => (await rows("select public.admin_booking_detail($1) as detail", [bookingId]))[0].detail;

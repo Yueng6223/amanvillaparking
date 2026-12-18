@@ -21,7 +21,7 @@ async function freePort() {
   return port;
 }
 
-test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, shared trips, and administrator removal", { timeout: 60000 }, async () => {
+test("independent PostgreSQL sessions serialize booking references, capacity, refunds, dispatch, and administrator removal", { timeout: 60000 }, async () => {
   const databaseDir = await mkdtemp(join(tmpdir(), "amanvilla-pg-"));
   const server = new EmbeddedPostgres({
     databaseDir,
@@ -183,9 +183,9 @@ test("independent PostgreSQL sessions serialize capacity, refunds, dispatch, sha
     const competingVehicle = reserve(second, reservationB).then(() => null, error => error);
     await expectLockWait();
     await first.query("commit");
-    assert.equal((await competingVehicle)?.code, "PR006");
+    assert.equal(await competingVehicle, null);
     assert.deepEqual((await first.query("select status from public.bookings where id=$1", [reservationB.booking_id])).rows,
-      [{ status: "pending_confirmation" }]);
+      [{ status: "confirmed" }]);
 
     const tripA = await shuttle("DSPA1");
     const tripB = await shuttle("DSPB2");

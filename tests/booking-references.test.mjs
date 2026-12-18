@@ -106,8 +106,9 @@ test("booking reference migration validates aliases, preserves records, and rest
     await db.exec(await readFile(new URL(file, migrations), "utf8"));
   }
 
-  await t.test("admins can change references and delete whole bookings while preserving audit and reference claims", async () => {
+  await t.test("deleted bookings release their numbers and aliases while retaining audit records", async () => {
     const rows = async (sql, params) => (await db.query(sql, params)).rows;
+    assert.deepEqual(await rows("select reference from booking_private.booking_reference_claims where booking_id=$1", [cancelledNumber.id]), []);
     const [before] = await rows("select updated_at::text as version from public.bookings where id=$1", [id(4)]);
     const edit = (bookingId, reference, version = null) => version
       ? rows("select public.admin_edit_booking_reference($1,$2,$3)", [bookingId, version, reference])
@@ -124,8 +125,8 @@ test("booking reference migration validates aliases, preserves records, and rest
     await rows("select set_config('request.jwt.claim.sub',$1,false)", [id(1)]);
     await assert.rejects(edit(id(4), "0"), { code: "BR001" });
     await assert.rejects(edit(id(4), "212"), { code: "BR002" });
-    await assert.rejects(edit(id(4), "215"), { code: "BR002" });
-    await edit(id(4), "  avp-500  ", before.version);
+    await edit(id(4), "215", before.version);
+    await edit(id(4), "  avp-500  ");
     await assert.rejects(edit(id(4), "501", before.version), { code: "AV005" });
     await edit(id(4), "501");
     for (const ref of ["AV-2611-001126", "avp-000213", "avp-000500", "AVP-000501"]) {
@@ -153,10 +154,14 @@ test("booking reference migration validates aliases, preserves records, and rest
     await assert.rejects(remove("AVP-000500"), { code: "BR003" });
     await assert.rejects(remove("AVP-000501", before.version), { code: "AV005" });
     assert.equal((await rows("select id from public.bookings where id=$1", [id(4)])).length, 1);
+    await assert.rejects(edit(id(5), "500"), { code: "BR002" });
     await remove("AVP-000501");
-    await assert.rejects(edit(id(5), "501"), { code: "BR002" });
+    await edit(id(5), "501");
     await db.exec("reset role");
 
+    assert.deepEqual(await rows("select reference from booking_private.booking_reference_claims where booking_id=$1", [id(4)]), []);
+    assert.deepEqual(await rows("select booking_id from booking_private.booking_reference_claims where reference='AVP-000501'"), [{ booking_id: id(5) }]);
+    assert.equal((await rows("select count(*)::int as n from public.audit_logs where booking_id=$1 and action='delete' and old_data->>'reference'='AVP-000501'", [id(4)]))[0].n, 1);
     for (const [table, column, value] of [
       ["bookings", "id", id(4)], ["booking_vehicles", "id", vehicle], ["shuttle_jobs", "id", id(8)],
       ["shuttle_assignments", "id", assignment], ["shuttle_issues", "id", id(12)],
@@ -168,6 +173,7 @@ test("booking reference migration validates aliases, preserves records, and rest
     assert.equal((await rows("select id from public.shuttle_vehicles where id=$1", [id(9)])).length, 1);
     assert.equal((await rows("select id from public.bookings where id=$1", [id(3)])).length, 1);
     await db.exec("alter sequence public.booking_reference_seq restart with 500");
+    assert.equal((await create("2028-01-01T00:00Z")).reference, "AVP-000500");
     assert.equal((await create("2028-01-01T00:00Z")).reference, "AVP-000502");
   });
 });

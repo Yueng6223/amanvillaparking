@@ -95,6 +95,8 @@ test("vehicle-only quoting and reservations work independently of driver staffin
     [booking.id, booking.updated_at, approved && JSON.stringify(approved), JSON.stringify(counts)]);
   const reviewConfirmation = async (booking, counts) => (await rows(
     "select public.admin_preview_vehicle_confirmation($1,$2,$3) as quote", [booking.id, booking.updated_at, JSON.stringify(counts)]))[0].quote;
+  const reviewWithWarnings = async (booking, counts = { departure: 1 }) => (await rows(
+    "select public.admin_review_vehicle_confirmation($1,$2,$3) as review", [booking.id, booking.updated_at, JSON.stringify(counts)]))[0].review;
   const confirmWithReview = async (booking, counts = { departure: 1 }) => confirm(booking, await reviewConfirmation(booking, counts), counts);
   const first = await submit("03", 1);
   const second = await submit("03", 2);
@@ -114,6 +116,11 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   await rows("update public.shuttle_jobs set legacy_review_state='unverified' where booking_id=$1", [second.id]);
   await role("authenticated");
   await assert.rejects(estimate(at("03")), { code: "PR006", message: "Unresolved legacy shuttle capacity overlaps the requested interval" });
+  const third = await submit("03", 15);
+  const nearby = await reviewWithWarnings(third);
+  assert.deepEqual(nearby.singleVehicleWarnings, []);
+  await confirm(third, nearby.quote);
+  await rows("select public.admin_delete_booking(id, updated_at, reference) from public.bookings where id=$1", [third.id]);
   await rows("select public.admin_save_dispatch($1,$2,$3,null)", [job.id, job.updated_at,
     JSON.stringify([{ vehicle_id: fleet.A, profile_id: extended, driver_id: null }])]);
   await db.exec("reset role");
@@ -177,6 +184,14 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   assert.equal(amendment.departure, "60.00");
   await confirm(changed, amendment, { departure: 2 });
   assert.equal((await rows("select count(*)::integer as n from public.booking_price_snapshots where booking_id=$1", [changed.id]))[0].n, 2);
+
+  const oversize = await submit("07", 16, { ...request(at("07")), suitcases: 5, routeId: outbound, transferPreference: "together" });
+  const oversizeReview = await reviewWithWarnings(oversize);
+  assert.deepEqual(oversizeReview.singleVehicleWarnings, ["departure"]);
+  assert.equal(oversizeReview.quote.departure, "30.00");
+  await confirm(oversize, oversizeReview.quote);
+  assert.deepEqual(await rows("select b.status, j.confirmed_vehicle_count from public.bookings b join public.shuttle_jobs j on j.booking_id=b.id where b.id=$1", [oversize.id]),
+    [{ status: "confirmed", confirmed_vehicle_count: 1 }]);
 
   const group = { ...request(at("08")), routeId: outbound, suitcases: 4, smallSuitcases: 2, transferPreference: "together" };
   const separate = { ...group, passengers: 1, suitcases: 0, smallSuitcases: 0, transferPreference: "airport_dropoff_first" };

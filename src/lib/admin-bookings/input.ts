@@ -32,7 +32,7 @@ export function listFilters(query: Query) {
     p_parking: option(value(query, "parking"), parkingLabels),
     p_payment: option(value(query, "payment"), paymentLabels),
     p_assignment: option(value(query, "assignment"), staffingLabels),
-    p_sort: option(value(query, "sort"), sortLabels) ?? "submitted",
+    p_sort: option(value(query, "sort"), sortLabels) ?? "reference_desc",
     p_page: /^\d{1,7}$/.test(rawPage) ? Math.max(1, Math.min(1000000, Number(rawPage))) : 1,
   };
 }
