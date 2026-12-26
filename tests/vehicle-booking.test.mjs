@@ -324,6 +324,17 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   await persist(roundTrip, { ...less, reviewedQuote: lessQuote });
   assert.deepEqual((await latest()).jobs.map(j => j.confirmed_vehicle_count), [1, 1]);
 
+  await rows("select public.admin_save_long_stay_discount(null,1,null,'10',true,false,'all_time',null,null,'save','percentage',true)");
+  const [{ id: manualTier }] = await rows("select id from public.long_stay_discounts where manual_only");
+  const roundTripEdit = await latest();
+  const selectedDiscount = { ...less, discountChoice: manualTier,
+    departure: { ...less.departure, version: roundTripEdit.jobs[0].updated_at },
+    return: { ...less.return, version: roundTripEdit.jobs[1].updated_at } };
+  const withDiscount = await revise(roundTripEdit, selectedDiscount);
+  assert.deepEqual([withDiscount.departure, withDiscount.returning, withDiscount.total], ["30.00", "30.00", "69.00"]);
+  await persist(roundTripEdit, { ...selectedDiscount, reviewedQuote: withDiscount, discountApproved: true });
+  assert.deepEqual((await latest()).jobs.map(j => j.confirmed_vehicle_count), [1, 1]);
+
   const reducedTrip = await submit("14", 14, { ...group, pickup: at("14") },
     { ...togetherReturn, pickup: "2049-02-14T15:00:00+08:00" });
   const reducedCounts = { departure: 1, return: 1, reviewShortfall: true };

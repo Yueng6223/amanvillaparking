@@ -159,12 +159,14 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
   const back = <Link href={basePath} className="mb-4 inline-block text-sm font-medium text-teal-800 underline">Back to bookings</Link>;
   if (!isUuid(id)) notFound();
 
-  const [{ data, error }, payment, routes, quotes, undo] = await Promise.all([
+  const [{ data, error }, payment, routes, quotes, undo, discounts] = await Promise.all([
     client.rpc("admin_booking_detail", { p_id: id }),
     client.rpc("admin_booking_payments", { p_booking: id }),
     activeShuttleRoutes().catch(() => []),
     client.from("booking_price_snapshots").select("revision,quote,quoted_at").eq("booking_id", id).order("revision", { ascending: false }).limit(1),
     client.rpc("admin_booking_undo_options", { p_id: id }),
+    client.from("long_stay_discounts").select("id,min_days,max_days,percentage,discount_mode,start_date,end_date,manual_only")
+      .eq("active", true).order("min_days").order("id"),
   ]);
   if (error) return <>{back}<p role="alert">This booking could not be loaded. Refresh to try again.</p></>;
   if (!data) notFound();
@@ -206,7 +208,7 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
           today={malaysiaDate(new Date())} legacy={!!booking.legacy_booking_id} />
         {editable && <details className="rounded-xl border border-slate-200 bg-white p-4" key={"editor-" + booking.updated_at}>
           <summary className="cursor-pointer font-semibold">Edit booking details</summary>
-          <div className="mt-4"><BookingEditor routes={editorRoutes} quote={latestQuote?.quote} detail={{ booking, vehicles: detail.vehicles, jobs: detail.jobs }} /></div>
+          <div className="mt-4"><BookingEditor discounts={discounts.error ? null : discounts.data} routes={editorRoutes} quote={latestQuote?.quote} detail={{ booking, vehicles: detail.vehicles, jobs: detail.jobs }} /></div>
         </details>}
         <AuditHistory detail={detail} />
       </div>

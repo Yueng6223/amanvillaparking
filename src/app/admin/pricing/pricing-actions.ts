@@ -71,6 +71,7 @@ export async function saveDiscount(id: string | null, form: FormData) {
   if (saving && validity === "date_range" && !dates) return { ok: false, message: "Enter a valid discount date range." };
   const { error } = await client.rpc("admin_save_long_stay_discount", {
     p_id: id, p_min: saving ? Number(min) : null, p_max: saving && max ? Number(max) : null,
+    ...(saving ? { p_manual_only: formText(form, "manualOnly") === "on" } : {}),
     p_mode: mode, p_percentage: mode === "free_every_10" ? "0" : formText(form, "percentage"), p_active: formText(form, "active") === "on", p_delete: deleting,
     p_validity: validity, p_start: dates?.start ?? null, p_end: dates?.end ?? null, p_command: toggling ? command : "save",
   });
