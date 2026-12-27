@@ -103,6 +103,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   let driverProgress = "assigned";
   const driverUpdates = [];
   const bookingRequests = [];
+  const bookingListRequests = [];
   let reviewTimeoutAt = "";
   const notificationRequests = [];
   const shuttleQuotes = [];
@@ -441,7 +442,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
       bookingRecordRequests.push({ rpc: request.url.split("/").at(-1), ...JSON.parse(Buffer.concat(chunks).toString()) });
       response.end("null");
     } else if (request.url.startsWith("/rest/v1/booking_price_snapshots?") && role === "admin") {
-      response.end(JSON.stringify([{ revision: 1, quote: { ...quote, daily: "22.45", parking: "44.90", discount: "4.90",
+      response.end(JSON.stringify([{ revision: 1, quote: { ...quote, daily: "22.45", parking: "44.90", discount: "4.90", pricingVersion: 2, parkingGroups: [{ days: 2, rate: "22.45" }],
         departure: "20.00", departureShuttle: { quotedVehicles: 2, requiredVehicles: 2, farePerVehicle: "10.00",
           charge: "20.00", passengers: 4, largeSuitcases: 2, smallSuitcases: 1 },
         returning: "25.00", total: "85.00" }, quoted_at: managedRecord.created_at }]));
@@ -876,6 +877,11 @@ test("production routes enforce authorization and private caching", { timeout: 3
   const bookingHtml = await booking.text();
   assert.match(bookingHtml, /Booking overview.*?<dt[^>]*>Booking notes<\/dt><dd[^>]*>Arrange a hotel drop-off\.\nFive passengers\.<\/dd>/s);
   assert.match(bookingHtml, /Edit booking details/);
+  assert.match(bookingHtml, /name="discountChoice"/);
+  assert.match(bookingHtml, /Automatic \(pricing rules\)/);
+  assert.match(bookingHtml, /No long-stay discount/);
+  assert.match(bookingHtml.replaceAll("<!-- -->", ""), /10% off · 7.*?not eligible/);
+  assert.doesNotMatch(bookingHtmlPublic, /name="discountChoice"/);
   assert.match(bookingHtml, /Vehicles needed for return/);
   const bookingEditor = bookingHtml.slice(bookingHtml.indexOf(">Edit booking details</summary>"), bookingHtml.indexOf(">Activity history</h2>"));
   assert.match(bookingEditor, /name="return\.passengers"[^>]*value="4"/);
@@ -1066,7 +1072,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(await (await get(pricingPage, "admin")).text(), /RM 15\.25<\/span><span[^>]*>per vehicle per day/);
   const [saveDiscountAction] = Object.entries(references.node).find(([, record]) => record.exportedName === "saveDiscount");
   const discountForm = new FormData();
-  for (const [key, value] of Object.entries({ min: "3", max: "6", percentage: "8.50", active: "off",
+  for (const [key, value] of Object.entries({ min: "3", max: "6", percentage: "8.50", active: "off", manualOnly: "on",
     validity: "date_range", start: "2090-12-01", end: "2090-12-31" })) discountForm.set(key, value);
   const postDiscount = async role => fetch(origin + pricingPage, {
     method: "POST", redirect: "manual", body: await encodeReply([discount.id, discountForm]),
@@ -1075,7 +1081,7 @@ test("production routes enforce authorization and private caching", { timeout: 3
   assert.match(await (await postDiscount("driver")).text(), /Administrator access is required/);
   assert.deepEqual(discountChanges, []);
   assert.match(await (await postDiscount("admin")).text(), /Discount saved/);
-  assert.deepEqual(discountChanges, [{ p_id: discount.id, p_min: 3, p_max: 6, p_mode: "percentage", p_percentage: "8.50", p_active: false, p_delete: false,
+  assert.deepEqual(discountChanges, [{ p_id: discount.id, p_min: 3, p_max: 6, p_mode: "percentage", p_manual_only: true, p_percentage: "8.50", p_active: false, p_delete: false,
     p_validity: "date_range", p_start: "2090-12-01", p_end: "2090-12-31", p_command: "save" }]);
   assert.match(await (await get(pricingPage, "admin")).text(), /aria-label="Enable 3–6 days discount"/);
   discountForm.set("min", "10");

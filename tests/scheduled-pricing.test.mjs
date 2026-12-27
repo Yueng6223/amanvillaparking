@@ -183,4 +183,63 @@ test("scheduled parking rates and discounts follow Malaysia billable periods and
   const limited = await preview(begin, "2050-01-21T10:00+08", "uncovered");
   assert.equal(limited.discount,"5.50");
   assert.deepEqual(await snapshot(booking.id), [{revision:1,quote:split},{revision:2,quote:revised}]);
+
+  // Manual alternatives can share a threshold without changing public quotes.
+  await rows("select public.admin_save_long_stay_discount(null,10,25,'10',true,false,'all_time',null,null,'save','percentage',true)");
+  const [{ id: manual }] = await rows("select id from public.long_stay_discounts where manual_only");
+  const request = { ...draft, start: begin, end: "2050-01-21T10:00+08", vehicles: [{ plate: "ALT501", model: "City" }] };
+  assert.deepEqual(await preview(begin, request.end), limited);
+  await role("service_role");
+  const guest = await submit({ ...request, discountChoice: manual, reviewedQuote: limited }, "00000000-0000-4000-8000-000000000301");
+  await role("authenticated", admin);
+  const [{ id }] = await rows("select id from public.bookings where reference=$1", [guest.reference]);
+  const detail = async () => (await rows("select public.admin_booking_detail($1) as d", [id]))[0].d;
+  const record = await detail();
+  const edit = { ...request, vehicles: [{ ...request.vehicles[0], id: record.vehicles[0].id }] };
+  const previewEdit = async (booking, discountChoice, changes = {}) => (await rows(
+    "select public.preview_admin_booking_revision($1,$2,$3) q",
+    [id,booking.updated_at,JSON.stringify({ ...edit, discountChoice, ...changes })]))[0].q;
+  const save = (booking, discountChoice, reviewedQuote, discountApproved = true) => rows(
+    "select public.admin_save_booking($1,$2,$3)",
+    [id,booking.updated_at,JSON.stringify({ ...edit, discountChoice, reviewedQuote, discountApproved })]);
+  assert.deepEqual((await snapshot(id))[0].quote, limited);
+  await role("authenticated", driver);
+  await assert.rejects(previewEdit(record.booking, manual), {code:"42501"});
+  await assert.rejects(save(record.booking, manual, limited), {code:"42501"});
+  await role("authenticated", admin);
+  for (const choice of ["bogus", "00000000-0000-4000-8000-000000000000", split.discountIds[0]]) {
+    await assert.rejects(previewEdit(record.booking, choice), {code:"BD001"});
+  }
+  await assert.rejects(previewEdit(record.booking, manual, {end:"2050-01-10T10:00+08"}), {code:"BD001"});
+  await assert.rejects(previewEdit(record.booking, manual, {end:"2050-01-31T10:00+08"}), {code:"BD001"});
+  const selected = await previewEdit(record.booking, manual);
+  assert.equal(selected.discountChoice, manual);
+  assert.deepEqual(selected.discountIds,[manual]);
+  assert.deepEqual([selected.parking,selected.discount,selected.total],["176.50","17.65","158.85"]);
+  await assert.rejects(save(record.booking,manual,selected,false), {code:"PR002"});
+  await assert.rejects(save(record.booking,manual,{...selected,total:"1.00"}), {code:"PR002"});
+  await rows("select public.admin_save_long_stay_discount($1,null,null,null,null,false,null,null,null,'disable')",[manual]);
+  await assert.rejects(save(record.booking,manual,selected), {code:"BD001"});
+  await rows("select public.admin_save_long_stay_discount($1,null,null,null,null,false,null,null,null,'enable')",[manual]);
+  await save(record.booking,manual,selected);
+  await assert.rejects(save(record.booking,manual,selected), {code:"AV005"});
+  const pendingEdit = (await detail()).booking;
+  const [{ q: confirmation }] = await rows("select public.admin_preview_vehicle_confirmation($1,$2) q",[id,pendingEdit.updated_at]);
+  if (confirmation) assert.equal(confirmation.total,selected.total);
+  await confirm(pendingEdit,confirmation);
+  const kept = (await detail()).booking;
+  assert.equal(Number(kept.total_amount_myr),158.85);
+  assert.equal((await snapshot(id)).at(-1).quote.discountChoice,manual);
+  assert.equal(await previewEdit(kept,manual,{name:"Updated contact"}),null);
+  await rows("select public.admin_save_booking_rates('15','20')");
+  const none = await previewEdit(kept,"none");
+  assert.deepEqual([none.parking,none.discount,none.total],["176.50","0.00","176.50"]);
+  await save(kept,"none",none);
+  const cleared = (await detail()).booking;
+  const automatic = await previewEdit(cleared,"auto");
+  assert.equal(automatic.total,limited.total);
+  assert.deepEqual(automatic.discountIds,[free]);
+  assert.equal(automatic.discountChoice,undefined);
+  await save(cleared,"auto",automatic);
+  assert.equal((await snapshot(id)).at(-1).quote.total,limited.total);
 });

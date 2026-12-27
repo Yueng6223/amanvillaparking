@@ -38,6 +38,9 @@ function mutationError(error: { code: string; message: string }) {
   if (error.code === "AV001" || error.message.startsWith("Parking capacity unavailable")) {
     return "Parking capacity is insufficient for these dates and spaces.";
   }
+  if (error.code === "BD001") return "That discount is unavailable for this stay. Check the billable days and validity dates or choose another option.";
+  if (error.code === "BD002") return "This booking needs a detailed parking quote before the discount can change.";
+  if (error.code === "BD003") return "The payment total was set manually. Review it with an administrator before changing the discount.";
   if (error.code === "PR001") return "Configure the booking rates in Pricing & Discounts.";
   if (error.code === "PR002") return "Pricing changed. Review the updated quote before saving.";
   if (error.code === "PR005") return "Set a fare for the selected route in Shuttle Routes.";
@@ -104,6 +107,7 @@ export async function saveBooking(id: string, version: string, _previous: string
 
   const { data, error } = await input.client.rpc("admin_save_booking", {
     p_id: id, p_version: version, p_data: { ...input.data,
+      ...(form.get("discountApproved") === "on" ? { discountApproved: true } : {}),
       ...(form.get("reviewShortfall") === "on" ? { reviewShortfall: true } : {}), ...(reviewedQuote !== undefined ? { reviewedQuote } : {}) },
   });
   if (error) return mutationError(error);
@@ -113,6 +117,7 @@ export async function saveBooking(id: string, version: string, _previous: string
   revalidatePath("/driver");
   revalidatePath("/admin/dispatch");
   revalidatePath("/admin/parking");
+  revalidatePath("/admin/payments");
   revalidatePath("/admin");
   redirect(basePath + "/" + data);
 }
