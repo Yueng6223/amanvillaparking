@@ -265,8 +265,9 @@ export function PriceBreakdown({ quote, language = "en", shuttleLabels, detailed
   };
   const seasonal = quote.parkingGroups?.some(group => group.promotionId);
   const date = new Intl.DateTimeFormat(ms ? "ms-MY" : "en-MY", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  // Node and browsers can use different space characters around the range separator.
   const dateRange = (first: string, last: string) =>
-    date.formatRange(new Date(first + "T00:00:00Z"), new Date(last + "T00:00:00Z"));
+    date.formatRange(new Date(first + "T00:00:00Z"), new Date(last + "T00:00:00Z")).replace(/\s+/g, " ");
   const savings = quote.parkingSavings ?? "0";
   const savedMoney = !savings.startsWith("-") && /[1-9]/.test(savings);
   return <section aria-label={ms ? "Ringkasan harga" : "Price breakdown"} className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm">

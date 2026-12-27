@@ -22,6 +22,7 @@ export type BookingQuote = {
   percentage: string; discount: string; departure: string | null; returning: string | null; total: string;
   departureRouteId?: string | null; returnRouteId?: string | null;
   departureShuttle?: ShuttleQuote | null; returnShuttle?: ShuttleQuote | null;
+  discountChoice?: string;
   shuttlePricingPending?: boolean;
   capacityReview?: Partial<Record<"departure" | "return", number>>;
   billingMethod?: "calendar_day" | "rounded_24_hour";

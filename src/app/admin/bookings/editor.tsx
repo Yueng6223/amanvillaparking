@@ -7,6 +7,7 @@ import { BookingPhoneFields } from "@/components/booking-phone-fields";
 import { Card } from "@/components/ui";
 import { displayDate, localInputDate, operationLabels, type BookingDetail, type BookingJob, type Direction, type Operation } from "@/lib/admin-bookings/model";
 import type { ShuttleRoute } from "@/lib/booking/routes";
+import type { Discount } from "../pricing/pricing-forms";
 import type { BookingQuote } from "@/lib/booking/pricing";
 import { bookingPhones } from "@/lib/booking/phone.mjs";
 import { copy } from "@/lib/booking/copy";
@@ -126,7 +127,59 @@ function ShuttleEdit({ job, direction, detail, routes, quotedVehicles }: {
   );
 }
 
-export function BookingEditor({ detail, routes, quote }: { detail: EditDetail; routes: ShuttleRoute[]; quote?: BookingQuote }) {
+type DiscountOption = Omit<Discount, "active" | "validity_type">;
+
+function ParkingDiscount({ discounts, quote, start, end }: {
+  discounts: DiscountOption[] | null; quote?: BookingQuote; start: string; end: string;
+}) {
+  const original = quote?.discountChoice ?? "auto";
+  const [selected, setSelected] = useState(original);
+  const first = Date.parse(start + "+08:00");
+  const days = Math.ceil((Date.parse(end + "+08:00") - first) / 86400000);
+  const valid = Number.isFinite(days) && days > 0;
+  const dayAt = (i: number) => new Date(first + 28800000 + i * 86400000).toISOString().slice(0, 10);
+  function eligible(tier: DiscountOption) {
+    if (!valid || days < tier.min_days || (tier.max_days !== null && days > tier.max_days)) return false;
+    if (tier.discount_mode !== "free_every_10" && Number(tier.percentage) <= 0) return false;
+    if (!tier.start_date || !tier.end_date) return true;
+    if (tier.discount_mode !== "free_every_10") return dayAt(0) <= tier.end_date && dayAt(days - 1) >= tier.start_date;
+    const offset = Math.round((Date.parse(tier.start_date) - Date.parse(dayAt(0))) / 86400000);
+    const milestone = Math.max(10, Math.ceil((offset + 1) / 10) * 10);
+    return milestone <= days && dayAt(milestone - 1) <= tier.end_date;
+  }
+  if (!discounts || !quote?.parkingGroups?.length) {
+    return <p className="self-end text-sm text-slate-600">{!discounts ? "Discounts could not be loaded. Refresh to retry."
+      : "A detailed parking quote is required to change discounts."}</p>;
+  }
+  const savedOnly = original !== "auto" && original !== "none" && !discounts.some(t => t.id === original);
+  return <div className="min-w-0">
+    <Field label="Parking discount">
+      <select name="discountChoice" className={input} value={selected} aria-describedby="discount-help"
+        onChange={event => setSelected(event.target.value)}>
+        <option value="auto">Automatic (pricing rules)</option>
+        <option value="none">No long-stay discount</option>
+        {savedOnly && <option value={original}>Keep saved discount (no longer active)</option>}
+        {discounts.map(tier => {
+          const label = tier.discount_mode === "free_every_10" ? "1 free day per 10 days" : Number(tier.percentage) + "% off";
+          const stay = tier.max_days === null ? tier.min_days + "+" : tier.min_days + "–" + tier.max_days;
+          const dates = tier.start_date ? " · " + tier.start_date + " to " + tier.end_date : "";
+          const unavailable = !eligible(tier);
+          return <option key={tier.id} value={tier.id} disabled={unavailable && tier.id !== selected}>
+            {label} · {stay} days{dates}{tier.manual_only ? " · Manual" : ""}{unavailable ? " (not eligible)" : ""}
+          </option>;
+        })}
+      </select>
+    </Field>
+    <p id="discount-help" className="mt-1.5 text-xs text-slate-600">
+      {valid && (days + (days === 1 ? " billable day. " : " billable days. "))}
+      {selected === "auto" ? "Use the automatic rules for each day." : "Only this booking changes. Scheduled parking rates still apply."}
+    </p>
+  </div>;
+}
+
+export function BookingEditor({ detail, routes, quote, discounts }: {
+  detail: EditDetail; routes: ShuttleRoute[]; quote?: BookingQuote; discounts: DiscountOption[] | null;
+}) {
   const { booking } = detail;
   const [error, dispatch, pending] = useActionState(saveBooking.bind(null, booking.id, booking.updated_at), "");
   const [formError, setFormError] = useState("");
@@ -134,6 +187,8 @@ export function BookingEditor({ detail, routes, quote }: { detail: EditDetail; r
   const [revisedQuote, setRevisedQuote] = useState<BookingQuote | null>(null);
   const [accepted, setAccepted] = useState(false);
   const [approved, setApproved] = useState(false);
+  const [start, setStart] = useState(localInputDate(booking.parking_start_at));
+  const [end, setEnd] = useState(localInputDate(booking.parking_end_at));
   const [revision, setRevision] = useState(0);
   const [preview, setPreview] = useState<{ key: string; result: Awaited<ReturnType<typeof reviewBookingEdit>> }>();
   const formRef = useRef<HTMLFormElement>(null);
@@ -186,7 +241,7 @@ export function BookingEditor({ detail, routes, quote }: { detail: EditDetail; r
     <>
       <form ref={formRef} method="post" onSubmit={save} onChange={event => {
         setFormError("");
-        if (event.target instanceof Element && /^(type$|start|end|(?:departure|return)\.(?:enabled|origin|destination|requestedDate|requestedTime|vehicleCount|passengers|suitcases|smallSuitcases)$)/.test(event.target.getAttribute("name") ?? "")) {
+        if (event.target instanceof Element && /^(discountChoice$|type$|start|end|(?:departure|return)\.(?:enabled|origin|destination|requestedDate|requestedTime|vehicleCount|passengers|suitcases|smallSuitcases)$)/.test(event.target.getAttribute("name") ?? "")) {
           setRevision(value => value + 1);
         }
       }}>
@@ -200,9 +255,10 @@ export function BookingEditor({ detail, routes, quote }: { detail: EditDetail; r
           </Section>
           <Section title="Parking reservation">
             <div className="grid gap-4 sm:grid-cols-2">
-              <DateTimeFields label="Check-in" name="start" className={input} required defaultValue={localInputDate(booking.parking_start_at)} />
-              <DateTimeFields label="Check-out" name="end" className={input} required defaultValue={localInputDate(booking.parking_end_at)} />
+              <DateTimeFields label="Check-in" name="start" className={input} required value={start} onChange={setStart} />
+              <DateTimeFields label="Check-out" name="end" className={input} required value={end} onChange={setEnd} />
               <Field label="Parking type"><select name="type" defaultValue={booking.parking_type ?? "covered"} className={input}><option value="covered">Covered</option><option value="uncovered">Uncovered</option></select></Field>
+              <ParkingDiscount discounts={discounts} quote={quote} start={start} end={end} />
             </div>
             {vehicles.map((vehicle, index) => (
               <fieldset key={vehicle.key} className="rounded-lg border border-slate-200 p-3">
@@ -253,6 +309,7 @@ export function BookingEditor({ detail, routes, quote }: { detail: EditDetail; r
           <button type="button" className={secondary} onClick={() => dialog.current?.close()}>Go back</button>
           <button type="button" className={primary} disabled={revisedQuote !== null && (!approved || (!!revisedQuote.capacityReview && !accepted))} onClick={() => {
             const data = staged.current;
+            if (approved && revisedQuote) data?.set("discountApproved", "on");
             if (revisedQuote?.capacityReview && accepted) data?.set("reviewShortfall", "on");
             dialog.current?.close();
             if (data) startTransition(() => dispatch(data));

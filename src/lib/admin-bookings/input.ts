@@ -111,6 +111,11 @@ export function bookingInput(form: FormData, legacyPhone?: string | null) {
     || (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))) {
     return { error: "Enter a valid customer name and optional email." } as const;
   }
+  const discountChoice = formText(form, "discountChoice");
+  if (form.has("discountChoice") && (form.getAll("discountChoice").length !== 1 ||
+    (discountChoice !== "auto" && discountChoice !== "none" && !isUuid(discountChoice)))) {
+    return { error: "Choose one parking discount." } as const;
+  }
   const plates = form.getAll("plate");
   const models = form.getAll("model");
   const ids = form.getAll("vehicleId");
@@ -129,7 +134,7 @@ export function bookingInput(form: FormData, legacyPhone?: string | null) {
   const returning = readJob(form, "return");
   if (!departure || !returning) return { error: "Check the shuttle locations, times, and vehicle, passenger and luggage counts." } as const;
   return { data: { type, start, end, name, phone: phones.phone, secondaryPhone: phones.secondaryPhone,
-    email: email || null, vehicles, departure, return: returning } } as const;
+    email: email || null, vehicles, departure, return: returning, ...(discountChoice ? { discountChoice } : {}) } } as const;
 }
 
 export function transitionInput(form: FormData) {
