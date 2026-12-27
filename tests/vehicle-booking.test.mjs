@@ -104,8 +104,7 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   await assert.rejects(confirm(first), { code: "PR002" });
   await confirmWithReview(first);
   await assert.rejects(estimate(at("03")), { code: "PR006" });
-  await assert.rejects(confirm(second), { code: "PR006" });
-  await assert.rejects(reviewConfirmation(second, { departure: 1, reviewShortfall: true }), { code: "PR006" });
+  assert.equal((await reviewConfirmation(second, { departure: 1 })).departure, "30.00");
   const [{ detail }] = await rows("select public.admin_booking_detail($1) as detail", [first.id]);
   assert.equal(detail.booking.status, "confirmed");
   assert.equal(detail.staffing, "unassigned");
@@ -171,18 +170,17 @@ test("vehicle-only quoting and reservations work independently of driver staffin
   await rows("select public.admin_save_resource_block('vehicle',$1,null,$2,$3,'Maintenance',false)", [fleet.A, start("06"), end("06")]);
   await rows("select public.admin_save_resource_block('vehicle',$1,null,$2,$3,'Unavailable',false)", [fleet.N, start("06"), end("06")]);
   assert.equal((await estimate(at("06"))).charge, "60.00");
-  await assert.rejects(confirm(changed), { code: "PR006" });
-  const reduced = { departure: 1, reviewShortfall: true };
+  const reduced = { departure: 1 };
   const shortage = await reviewConfirmation(changed, reduced);
-  assert.deepEqual(shortage.capacityReview, { departure: 2 });
+  assert.equal(shortage.capacityReview, undefined);
   assert.equal(shortage.departureShuttle.quotedVehicles, 1);
-  assert.equal(shortage.departureShuttle.requiredVehicles, 2);
+  assert.equal(shortage.departureShuttle.requiredVehicles, 1);
   assert.equal(shortage.departure, "30.00");
-  await assert.rejects(confirm(changed, shortage), { code: "PR006" });
-  await assert.rejects(confirm(changed, { ...shortage, capacityReview: {} }, reduced), { code: "PR002" });
+  assert.deepEqual((await reviewWithWarnings(changed)).singleVehicleWarnings, []);
+  await assert.rejects(confirm(changed, { ...shortage, total: "0.00" }, reduced), { code: "PR002" });
   const amendment = await reviewConfirmation(changed, { departure: 2 });
   assert.equal(amendment.departure, "60.00");
-  await confirm(changed, amendment, { departure: 2 });
+  await confirm(changed, shortage, reduced);
   assert.equal((await rows("select count(*)::integer as n from public.booking_price_snapshots where booking_id=$1", [changed.id]))[0].n, 2);
 
   const oversize = await submit("07", 16, { ...request(at("07")), suitcases: 5, routeId: outbound, transferPreference: "together" });
@@ -337,9 +335,9 @@ test("vehicle-only quoting and reservations work independently of driver staffin
 
   const reducedTrip = await submit("14", 14, { ...group, pickup: at("14") },
     { ...togetherReturn, pickup: "2049-02-14T15:00:00+08:00" });
-  const reducedCounts = { departure: 1, return: 1, reviewShortfall: true };
+  const reducedCounts = { departure: 1, return: 1 };
   const reviewed = await reviewConfirmation(reducedTrip, reducedCounts);
-  assert.deepEqual(reviewed.capacityReview, { departure: 2, return: 2 });
+  assert.equal(reviewed.capacityReview, undefined);
   assert.equal(reviewed.total, "70.00");
   await rows("select public.admin_perform_booking_action($1,$2,'confirm',null,null,$3,$4)",
     [reducedTrip.id, reducedTrip.updated_at, JSON.stringify(reviewed), JSON.stringify(reducedCounts)]);

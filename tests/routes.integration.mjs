@@ -430,12 +430,15 @@ test("production routes enforce authorization and private caching", { timeout: 3
       for await (const chunk of request) chunks.push(chunk);
       adminBookingRequests.push(JSON.parse(Buffer.concat(chunks).toString()));
       response.end(JSON.stringify(managedBooking));
-    } else if (["/rest/v1/rpc/admin_review_vehicle_confirmation", "/rest/v1/rpc/admin_confirm_with_vehicle_quote"].includes(request.url) && role === "admin") {
+    } else if (request.url === "/rest/v1/rpc/admin_review_vehicle_confirmation" && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const review = JSON.parse(Buffer.concat(chunks).toString());
       vehicleConfirmationRequests.push(review);
-      response.end(JSON.stringify(review.p_vehicle_counts?.departure === 1 ? revisedDeparture : null));
+      response.end(JSON.stringify({
+        quote: review.p_vehicle_counts?.departure === 1 ? revisedDeparture : null,
+        singleVehicleWarnings: review.p_vehicle_counts?.return === 1 ? ["return"] : [],
+      }));
     } else if (["/rest/v1/rpc/admin_edit_booking_reference", "/rest/v1/rpc/admin_delete_booking"].includes(request.url) && role === "admin") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -1157,14 +1160,14 @@ test("production routes enforce authorization and private caching", { timeout: 3
   confirmationForm.set("vehicles.return", "2");
   assert.match(await (await sendConfirmation(previewConfirmation, [confirmationForm])).text(), /"quote":null/);
   assert.ok((await sendConfirmation(confirmBooking, ["", confirmationForm])).headers.get("x-action-redirect").includes(managedBooking));
-  assert.deepEqual(vehicleConfirmationRequests.map(call => call.p_vehicle_counts), [{ return: 2 }, { return: 2 }]);
+  assert.deepEqual(vehicleConfirmationRequests.map(call => call.p_vehicle_counts), [{ return: 1 }, { return: 1 }, { return: 2 }, { return: 2 }]);
   // Repricing an unpriced departure must require approval before changing the booking.
   confirmationForm.delete("vehicles.return");
   confirmationForm.set("vehicles.departure", "1");
   assert.match(await (await sendConfirmation(previewConfirmation, [confirmationForm])).text(), /"total":"50.10"/);
   confirmationForm.set("approvedQuote", JSON.stringify(revisedDeparture));
   assert.match(await (await sendConfirmation(confirmBooking, ["", confirmationForm])).text(), /approval before confirming/);
-  assert.equal(vehicleConfirmationRequests.length, 3);
+  assert.equal(vehicleConfirmationRequests.length, 5);
   confirmationForm.set("customerApproved", "on");
   assert.ok((await sendConfirmation(confirmBooking, ["", confirmationForm])).headers.get("x-action-redirect").includes(managedBooking));
   assert.deepEqual(vehicleConfirmationRequests.at(-1).p_vehicle_counts, { departure: 1 });

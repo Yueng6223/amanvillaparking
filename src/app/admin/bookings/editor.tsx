@@ -328,7 +328,6 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
   const [checkingBalance, refreshBalance] = useTransition();
   const [backdate, setBackdate] = useState(false);
   const [checking, check] = useTransition();
-  const [accepted, setAccepted] = useState(false);
   const [confirmation, setConfirmation] = useState<Awaited<ReturnType<typeof reviewVehicleConfirmation>>>();
   const dialog = useRef<HTMLDialogElement>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -342,7 +341,6 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
   const attendance = operation === "check_in" || operation === "check_out";
   const needsReason = operation === "reject" || operation === "cancel";
   function reviewConfirmation(data: FormData) {
-    setAccepted(false);
     check(async () => setConfirmation(await reviewVehicleConfirmation(booking.id, booking.updated_at, data)));
   }
   if (!operations.length) return null;
@@ -370,7 +368,7 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
           <h2 id="booking-operation-title" className="font-semibold">{operationLabels[operation]}?</h2>
           <input type="hidden" name="operation" value={operation} />
           <input type="hidden" name="confirmed" value="on" />
-          {operation === "confirm" && <p className="text-sm text-slate-600">Confirmation reserves parking spaces and any required shuttle vehicle capacity. Driver staffing is managed in Dispatch.</p>}
+          {operation === "confirm" && <p className="text-sm text-slate-600">Confirmation reserves parking spaces. Trips without assignments show as Unassigned in Dispatch.</p>}
           {operation === "confirm" && <div className="space-y-3">
             {shuttleJobs.map(job => <Field key={job.id} label={job.job_type === "departure" ? "Vehicles needed for departure" : "Vehicles needed for return"}>
               <input className={input} name={"vehicles." + job.job_type} type="number" min={1} max={100} step={1} required
@@ -386,8 +384,13 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
             </button>
           </div>}
           {operation === "cancel" && <p className="text-sm text-slate-600">Cancellation releases reserved parking and shuttle resources. The booking history is kept.</p>}
-          {operation === "confirm" && checking && <p role="status">Checking pricing and shuttle vehicle capacity…</p>}
+          {operation === "confirm" && checking && <p role="status">Reviewing pricing…</p>}
           {operation === "confirm" && confirmation?.error && <p role="alert" className="text-sm text-red-700">{confirmation.error}</p>}
+          {operation === "confirm" && confirmation?.singleVehicleWarnings?.map(direction => (
+            <p key={direction} role="status" className="text-sm text-amber-800">
+              One vehicle can’t carry all the passengers and luggage for the {direction} shuttle. Confirm the arrangement with the customer.
+            </p>
+          ))}
           {operation === "confirm" && confirmation && !confirmation.error && <div className="space-y-3">
             <p role="status" className="text-sm font-semibold">{confirmation.quote
               ? "The quote has changed. Share the revised pricing with the customer before confirming."
@@ -401,7 +404,6 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
               </div>}
             </div>
             {confirmation.quote && <>
-              <ShortfallReview quote={confirmation.quote} checked={accepted} onChange={setAccepted} />
               <input type="hidden" name="approvedQuote" value={JSON.stringify(confirmation.quote)} />
               <label className="flex items-start gap-2 text-sm">
                 <input type="checkbox" name="customerApproved" required className="mt-1" /> The customer approved this revised quote.
@@ -433,7 +435,7 @@ export function BookingOperations({ detail, quote }: { detail: Pick<BookingDetai
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           <div className="flex justify-end gap-2">
             <button type="button" className={secondary} disabled={pending || checking} onClick={() => dialog.current?.close()}>Go back</button>
-            <button className={primary} disabled={pending || (attendance && checkingBalance) || (operation === "confirm" && (checking || !confirmation || !!confirmation.error || (!!confirmation.quote?.capacityReview && !accepted)))}>
+            <button className={primary} disabled={pending || (attendance && checkingBalance) || (operation === "confirm" && (checking || !confirmation || !!confirmation.error))}>
               {pending ? "Saving..." : operationLabels[operation]}
             </button>
           </div>

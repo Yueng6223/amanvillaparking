@@ -130,13 +130,10 @@ export async function reviewVehicleConfirmation(id: string, version: string, for
   if (!isUuid(id) || !version) return { error: "Invalid booking." };
   const counts = confirmationVehicleCounts(form);
   if (!counts) return { error: "Enter a whole number from 1 to 100 for each shuttle." };
-  const preview = (reviewShortfall: boolean) => client.rpc("admin_preview_vehicle_confirmation", {
-    p_id: id, p_version: version, p_vehicle_counts: reviewShortfall ? { ...counts, reviewShortfall } : counts,
+  const { data, error } = await client.rpc("admin_review_vehicle_confirmation", {
+    p_id: id, p_version: version, p_vehicle_counts: counts,
   });
-  const strict = await preview(false);
-  const { data, error } = strict.error?.code === "PR006" ? await preview(true) : strict;
-  if (error?.code === "PR006") return { error: "No available fleet plan covers these trips. Check pickup times, vehicle availability and capacity in Dispatch." };
-  return error ? { error: mutationError(error) } : { quote: data as BookingQuote | null };
+  return error ? { error: mutationError(error) } : data as { quote: BookingQuote | null; singleVehicleWarnings: Direction[] };
 }
 
 export async function changeBooking(id: string, version: string, _previous: string, form: FormData) {
@@ -158,8 +155,7 @@ export async function changeBooking(id: string, version: string, _previous: stri
   if (backdate && !actual) return mutationError({ code: "BT001", message: "" });
   const { error } = await client.rpc("admin_perform_booking_action", {
     p_id: id, p_version: version, p_operation: input.operation, p_actual: actual,
-    p_approved: approved, p_vehicle_counts: input.operation === "confirm" && form.get("reviewShortfall") === "on"
-      ? { ...vehicleCounts, reviewShortfall: true } : vehicleCounts, p_reason: input.reason,
+    p_approved: approved, p_vehicle_counts: vehicleCounts, p_reason: input.reason,
   });
   if (error) return mutationError(error);
   refreshBooking(id);
